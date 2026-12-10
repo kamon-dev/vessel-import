@@ -1,0 +1,224 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Port;
+use App\Models\Shipment;
+use App\Models\ShipmentAlert;
+use App\Services\RouteSuggestionService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\View\View;
+
+class MonitoringController extends Controller
+{
+    public function __construct(
+        protected RouteSuggestionService $routeSuggest,
+    ) {}
+
+    /**
+     * Step 7: Dedicated Vessel Monitoring Display (Control Tower / TV Board).
+     */
+    public function index(Request $request): View
+    {
+        $payload = $this->buildMonitoringPayload($request);
+        $ports = Port::where('is_active', true)->orderBy('name')->get();
+
+        return view('monitoring.display', [
+            'payload' => $payload,
+            'ports' => $ports,
+            'selectedPort' => $request->string('destination')->toString(),
+            'selectedFilter' => $request->string('filter')->toString(),
+        ]);
+    }
+
+    /**
+     * Live JSON feed consumed by Monitoring TV Display auto-refresh every 30s.
+     */
+    public function feed(Request $request): JsonResponse
+    {
+        return response()->json($this->buildMonitoringPayload($request));
+    }
+
+    /**
+     * Auto-route & ETD/ETA calculator API used in Booking Confirmation form.
+     */
+    public function suggestRoute(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'origin_port_id' => ['required', 'exists:ports,id'],
+            'destination_port_id' => ['required', 'exists:ports,id', 'different:origin_port_id'],
+            'etd_origin' => ['nullable', 'date'],
+            'carrier' => ['nullable', 'string', 'max:120'],
+            'route_template_id' => ['nullable', 'exists:route_templates,id'],
+        ]);
+
+        $suggestion = $this->routeSuggest->suggest(
+            originPortId: (int) $validated['origin_port_id'],
+            destinationPortId: (int) $validated['destination_port_id'],
+            etdOrigin: $validated['etd_origin'] ?? null,
+            carrier: $validated['carrier'] ?? null,
+            routeTemplateId: isset($validated['route_template_id']) ? (int) $validated['route_template_id'] : null,
+        );
+
+        return response()->json($suggestion);
+    }
+
+    protected function buildMonitoringPayload(Request $request): array
+    {
+        $query = Shipment::with([
+            'originPort',
+            'destinationPort',
+            'legs.fromPort',
+            'legs.toPort',
+            'parts.part',
+            'activeAlerts',
+        ])->whereNotIn('status', [Shipment::STATUS_COMPLETED, Shipment::STATUS_CANCELLED]);
+
+        if ($dest = $request->string('destination')->toString()) {
+            $query->whereHas('destinationPort', fn ($q) => $q->where('code', $dest));
+        }
+
+        if ($filter = $request->string('filter')->toString()) {
+            if ($filter === 'delayed') {
+                $query->where('is_delayed', true);
+            } elseif ($filter === 'sailing') {
+                $query->whereIn('status', [Shipment::STATUS_DEPARTED, Shipment::STATUS_IN_TRANSIT, Shipment::STATUS_TRANSSHIPMENT]);
+            } elseif ($filter === 'port') {
+                $query->whereIn('status', [Shipment::STATUS_ARRIVED_POD, Shipment::STATUS_CUSTOMS_CLEARANCE, Shipment::STATUS_WAREHOUSE_DELIVERY]);
+            }
+        }
+
+        $shipments = $query
+            ->orderByDesc('is_delayed')
+            ->orderBy('eta_destination')
+            ->get();
+
+        $alerts = ShipmentAlert::with('shipment')
+            ->whereIn('status', [ShipmentAlert::STATUS_UNREAD, ShipmentAlert::STATUS_ACKNOWLEDGED])
+            ->orderByRaw("CASE severity WHEN 'critical' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END")
+            ->orderByDesc('triggered_at')
+            ->limit(10)
+            ->get();
+
+        $ports = Port::where('is_active', true)->get()->map(fn (Port $p) => [
+            'id' => $p->id,
+            'code' => $p->code,
+            'name' => $p->name,
+            'country' => $p->country,
+            'port_type' => $p->port_type,
+            'lat' => $p->latitude,
+            'lng' => $p->longitude,
+        ])->values();
+
+        $items = $shipments->map(function (Shipment $s) {
+            $freeBadge = $s->freeStorageBadge();
+            $waypoints = [];
+
+            if ($s->legs->isNotEmpty()) {
+                $firstFrom = $s->legs->first()->fromPort;
+                if ($firstFrom) {
+                    $waypoints[] = [
+                        'code' => $firstFrom->code,
+                        'name' => $firstFrom->name,
+                        'lat' => $firstFrom->latitude,
+                        'lng' => $firstFrom->longitude,
+                    ];
+                }
+                foreach ($s->legs as $leg) {
+                    if ($leg->toPort) {
+                        $waypoints[] = [
+                            'code' => $leg->toPort->code,
+                            'name' => $leg->toPort->name,
+                            'lat' => $leg->toPort->latitude,
+                            'lng' => $leg->toPort->longitude,
+                        ];
+                    }
+                }
+            } else {
+                if ($s->originPort) {
+                    $waypoints[] = [
+                        'code' => $s->originPort->code,
+                        'name' => $s->originPort->name,
+                        'lat' => $s->originPort->latitude,
+                        'lng' => $s->originPort->longitude,
+                    ];
+                }
+                if ($s->destinationPort) {
+                    $waypoints[] = [
+                        'code' => $s->destinationPort->code,
+                        'name' => $s->destinationPort->name,
+                        'lat' => $s->destinationPort->latitude,
+                        'lng' => $s->destinationPort->longitude,
+                    ];
+                }
+            }
+
+            return [
+                'id' => $s->id,
+                'shipment_code' => $s->shipment_code,
+                'detail_url' => route('shipments.show', $s),
+                'vessel_name' => $s->display_vessel_name,
+                'voyage_number' => $s->voyage_number ?? '-',
+                'carrier' => $s->carrier ?? '-',
+                'booking_number' => $s->booking_number ?? 'TBA',
+                'container_number' => $s->container_number ?? 'TBA',
+                'container_spec' => "{$s->container_count}x{$s->container_type}",
+                'origin_code' => $s->originPort?->code,
+                'origin_name' => $s->originPort?->name,
+                'destination_code' => $s->destinationPort?->code,
+                'destination_name' => $s->destinationPort?->name,
+                'route_chain' => $s->route_chain,
+                'status' => $s->status,
+                'status_label' => $s->status_label,
+                'status_short' => $s->status_short,
+                'status_tone' => $s->status_tone,
+                'progress' => $s->voyage_progress,
+                'is_delayed' => (bool) $s->is_delayed,
+                'delay_days' => (int) $s->delay_days,
+                'delay_reason' => $s->delay_reason,
+                'etd_formatted' => $s->etd_origin?->format('d M H:i') ?? 'TBA',
+                'atd_formatted' => $s->atd_origin?->format('d M H:i'),
+                'eta_formatted' => $s->eta_destination?->format('d M H:i') ?? 'TBA',
+                'revised_eta_formatted' => $s->revised_eta_destination?->format('d M H:i'),
+                'ata_formatted' => $s->ata_destination?->format('d M H:i'),
+                'free_storage_end' => $s->free_storage_end?->format('d M Y'),
+                'free_storage_badge' => $freeBadge,
+                'parts_count' => $s->parts->count(),
+                'parts_total_qty' => (float) $s->parts->sum('quantity'),
+                'parts_preview' => $s->parts->take(3)->map(fn ($sp) => $sp->part?->part_number)->filter()->values()->all(),
+                'active_alerts_count' => $s->activeAlerts->count(),
+                'waypoints' => $waypoints,
+            ];
+        })->values();
+
+        $kpis = [
+            'active_vessels' => $shipments->count(),
+            'on_schedule' => $shipments->where('is_delayed', false)->count(),
+            'delayed' => $shipments->where('is_delayed', true)->count(),
+            'sailing' => $shipments->whereIn('status', [Shipment::STATUS_DEPARTED, Shipment::STATUS_IN_TRANSIT, Shipment::STATUS_TRANSSHIPMENT])->count(),
+            'arrived_port' => $shipments->whereIn('status', [Shipment::STATUS_ARRIVED_POD, Shipment::STATUS_CUSTOMS_CLEARANCE, Shipment::STATUS_WAREHOUSE_DELIVERY])->count(),
+            'free_storage_urgent' => $shipments->filter(function (Shipment $s) {
+                $days = $s->freeStorageRemainingDays();
+
+                return $days !== null && $days <= 2;
+            })->count(),
+        ];
+
+        return [
+            'generated_at' => now()->format('d M Y H:i:s').' WIB',
+            'kpis' => $kpis,
+            'ports' => $ports,
+            'shipments' => $items,
+            'alerts' => $alerts->map(fn (ShipmentAlert $a) => [
+                'id' => $a->id,
+                'shipment_code' => $a->shipment?->shipment_code,
+                'severity' => $a->severity,
+                'type_label' => $a->type_label,
+                'title' => $a->title,
+                'message' => $a->message,
+                'triggered_at' => $a->triggered_at?->diffForHumans(),
+            ])->values(),
+        ];
+    }
+}

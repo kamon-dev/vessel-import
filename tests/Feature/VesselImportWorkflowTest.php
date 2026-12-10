@@ -1,0 +1,200 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Part;
+use App\Models\Port;
+use App\Models\Shipment;
+use App\Models\ShipmentAlert;
+use App\Models\Vessel;
+use App\Services\ShipmentAutomationService;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class VesselImportWorkflowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DatabaseSeeder::class);
+    }
+
+    public function test_all_primary_pages_render_successfully(): void
+    {
+        $draft = Shipment::where('status', Shipment::STATUS_DRAFT)->firstOrFail();
+
+        $this->get(route('dashboard'))->assertOk()->assertSee('Vessel Import Control Center');
+        $this->get(route('shipments.index'))->assertOk()->assertSee('SHP-2026-0001');
+        $this->get(route('shipments.create'))->assertOk()->assertSee('Draft Booking Shipment');
+        $this->get(route('shipments.confirm-booking.form', $draft))->assertOk()->assertSee('Auto-Tentukan Rute');
+        $this->get(route('shipments.show', $draft))->assertOk()->assertSee($draft->shipment_code);
+        $this->get(route('alerts.index'))->assertOk()->assertSee('Pusat Notifikasi');
+        $this->get(route('logs.index'))->assertOk()->assertSee('Log Histori Perjalanan');
+        $this->get(route('monitoring.display'))->assertOk()->assertSee('VESSEL IMPORT MONITORING DISPLAY');
+        $this->get(route('master.parts'))->assertOk()->assertSee('PN-SRV-4500A');
+        $this->get(route('master.vessels-routes'))->assertOk()->assertSee('MV ONE Apus');
+    }
+
+    public function test_auto_route_suggestion_api_returns_multi_leg_etd_eta(): void
+    {
+        $origin = Port::where('code', 'JPYOK')->firstOrFail();
+        $dest = Port::where('code', 'IDTPP')->firstOrFail();
+
+        $response = $this->getJson(route('api.routes.suggest', [
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'etd_origin' => now()->addDays(5)->setTime(18, 0)->format('Y-m-d\TH:i'),
+        ]));
+
+        $response->assertOk()
+            ->assertJsonPath('route_summary', 'JPYOK → SGSIN → IDTPP')
+            ->assertJsonCount(2, 'legs')
+            ->assertJsonStructure([
+                'route_name',
+                'route_summary',
+                'total_transit_days',
+                'etd_origin',
+                'eta_destination',
+                'suggested_cutoff_doc_at',
+                'suggested_cutoff_cy_at',
+                'suggested_free_storage_start',
+                'suggested_free_storage_end',
+                'legs',
+            ]);
+    }
+
+    public function test_complete_end_to_end_workflow_from_draft_to_delay_alert_and_auto_status(): void
+    {
+        $origin = Port::where('code', 'JPYOK')->firstOrFail();
+        $hub = Port::where('code', 'SGSIN')->firstOrFail();
+        $dest = Port::where('code', 'IDTPP')->firstOrFail();
+        $vessel = Vessel::firstOrFail();
+        $part = Part::firstOrFail();
+
+        // STEP 1: Create Draft Booking
+        $this->post(route('shipments.store'), [
+            'vessel_id' => $vessel->id,
+            'vessel_name' => $vessel->name,
+            'voyage_number' => 'V.TEST01',
+            'carrier' => $vessel->carrier,
+            'container_type' => '40HC',
+            'container_count' => 2,
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'etd_origin' => now()->addDays(3)->format('Y-m-d\TH:i'),
+            'warehouse_name' => 'Cikarang Plant Warehouse',
+            'auto_status_enabled' => true,
+        ])->assertRedirect();
+
+        $shipment = Shipment::where('voyage_number', 'V.TEST01')->firstOrFail();
+        $this->assertEquals(Shipment::STATUS_DRAFT, $shipment->status);
+        $this->assertDatabaseHas('shipment_logs', [
+            'shipment_id' => $shipment->id,
+            'event_type' => 'draft_created',
+        ]);
+
+        // STEP 2: Confirm Booking with Container No, Cut-Off, Free Storage, Multi-Leg Route
+        $leg1Etd = now()->subDay()->setTime(10, 0); // Past ETD to verify auto-status progression later
+        $leg1Eta = now()->addDays(6)->setTime(10, 0);
+        $leg2Etd = now()->addDays(7)->setTime(10, 0);
+        $leg2Eta = now()->addDays(9)->setTime(14, 0);
+
+        $this->post(route('shipments.confirm-booking.store', $shipment), [
+            'booking_number' => 'BKG-TEST-9988',
+            'container_number' => 'ONEU1122334, ONEU1122335',
+            'bl_number' => 'BL-TEST-001',
+            'vessel_id' => $vessel->id,
+            'vessel_name' => $vessel->name,
+            'voyage_number' => 'V.TEST01',
+            'carrier' => $vessel->carrier,
+            'container_type' => '40HC',
+            'container_count' => 2,
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'cutoff_doc_at' => now()->subDays(4)->format('Y-m-d\TH:i'),
+            'cutoff_cy_at' => now()->subDays(3)->format('Y-m-d\TH:i'),
+            'free_storage_start' => now()->addDays(10)->format('Y-m-d'),
+            'free_storage_end' => now()->addDays(16)->format('Y-m-d'),
+            'warehouse_name' => 'Cikarang Plant Warehouse',
+            'etd_origin' => $leg1Etd->format('Y-m-d\TH:i'),
+            'eta_destination' => $leg2Eta->format('Y-m-d\TH:i'),
+            'auto_status_enabled' => true,
+            'legs' => [
+                [
+                    'from_port_id' => $origin->id,
+                    'to_port_id' => $hub->id,
+                    'leg_type' => 'main',
+                    'etd' => $leg1Etd->format('Y-m-d\TH:i'),
+                    'eta' => $leg1Eta->format('Y-m-d\TH:i'),
+                ],
+                [
+                    'from_port_id' => $hub->id,
+                    'to_port_id' => $dest->id,
+                    'leg_type' => 'feeder',
+                    'etd' => $leg2Etd->format('Y-m-d\TH:i'),
+                    'eta' => $leg2Eta->format('Y-m-d\TH:i'),
+                ],
+            ],
+        ])->assertRedirect();
+
+        $shipment->refresh();
+        $this->assertEquals(Shipment::STATUS_BOOKING_CONFIRMED, $shipment->status);
+        $this->assertEquals('BKG-TEST-9988', $shipment->booking_number);
+        $this->assertEquals('JPYOK → SGSIN → IDTPP', $shipment->route_summary);
+        $this->assertCount(2, $shipment->legs);
+
+        // STEP 3: Add Part & Confirm Part List
+        $this->post(route('shipments.parts.add', $shipment), [
+            'part_id' => $part->id,
+            'po_number' => 'PO-TEST-5500',
+            'quantity' => 50,
+            'unit' => 'UNIT',
+            'package_count' => 10,
+            'package_type' => 'Pallet',
+            'gross_weight_kg' => 750,
+            'cbm' => 8.5,
+        ])->assertRedirect();
+
+        $this->post(route('shipments.parts.confirm', $shipment))->assertRedirect();
+
+        $shipment->refresh();
+        // Because ETD was 1 day ago and auto_status_enabled = true, evaluating immediately auto-advances from part_confirmed -> in_transit!
+        $this->assertEquals(Shipment::STATUS_IN_TRANSIT, $shipment->status);
+        $this->assertNotNull($shipment->part_confirmed_at);
+        $this->assertDatabaseHas('shipment_logs', [
+            'shipment_id' => $shipment->id,
+            'event_type' => 'part_list_confirmed',
+        ]);
+
+        // STEP 4 & 6: Update Revised ETA (+3 days delay) -> Triggers Delay Flag & Alert
+        $this->post(route('shipments.status.update', $shipment), [
+            'status' => Shipment::STATUS_IN_TRANSIT,
+            'revised_eta_destination' => $leg2Eta->copy()->addDays(3)->format('Y-m-d\TH:i'),
+            'delay_reason' => 'Cuaca buruk di Laut Cina Selatan',
+            'auto_status_enabled' => true,
+        ])->assertRedirect();
+
+        $shipment->refresh();
+        $this->assertTrue($shipment->is_delayed);
+        $this->assertGreaterThanOrEqual(3, $shipment->delay_days);
+        $this->assertDatabaseHas('shipment_alerts', [
+            'shipment_id' => $shipment->id,
+            'alert_type' => 'eta_delay',
+            'status' => ShipmentAlert::STATUS_UNREAD,
+        ]);
+
+        // STEP 7: Monitoring JSON Feed reflects the delayed shipment
+        $feed = $this->getJson(route('api.monitoring.feed', ['filter' => 'delayed']));
+        $feed->assertOk()
+            ->assertJsonFragment(['shipment_code' => $shipment->shipment_code]);
+    }
+
+    public function test_artisan_sync_command_runs_cleanly(): void
+    {
+        $this->artisan('shipments:sync-status --source=test')
+            ->assertExitCode(0);
+    }
+}
