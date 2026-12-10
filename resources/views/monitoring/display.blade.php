@@ -58,7 +58,11 @@
                 <div class="tv-legend">
                     <span><i class="legend-dot" style="background:#4f6ef7; border:1.5px solid #fff;"></i>Port Origin / Hub</span>
                     <span><i class="legend-dot" style="background:#10b981; border:1.5px solid #fff;"></i>POD Indonesia</span>
-                    <span><i class="legend-dot" style="background:#22d3ee;"></i>Sailing</span>
+                    <span>
+                        <i class="legend-ship" aria-hidden="true">
+                            <img src="{{ asset('images/vessel-ship.webp') }}" class="legend-ship-img" alt="">
+                        </i>Sailing
+                    </span>
                     <span><i class="legend-dot" style="background:#f59e0b;"></i>Transshipment</span>
                     <span><i class="legend-dot" style="background:#ef4444;"></i>Delayed</span>
                 </div>
@@ -151,6 +155,7 @@
 <script>
 (function () {
     const feedUrl = "{{ route('api.monitoring.feed', [], false) }}";
+    const shipIconUrl = "{{ asset('images/vessel-ship.webp') }}";
     let state = @json($payload);
     let selectedShipmentId = state.shipments.length ? state.shipments[0].id : null;
     let countdown = 30;
@@ -334,14 +339,16 @@
 
     function sliceTrackAtProgress(latlngs, progressPct) {
         if (!latlngs || latlngs.length === 0) {
-            return { point: [6.0, 112.0], completed: [], remaining: [] };
+            return { point: [6.0, 112.0], completed: [], remaining: [], headingLng: 1 };
         }
         if (latlngs.length === 1 || progressPct <= 0) {
-            return { point: latlngs[0], completed: [latlngs[0]], remaining: latlngs };
+            const headingLng = latlngs.length > 1 ? (latlngs[1][1] - latlngs[0][1]) : 1;
+            return { point: latlngs[0], completed: [latlngs[0]], remaining: latlngs, headingLng };
         }
         if (progressPct >= 100) {
             const last = latlngs[latlngs.length - 1];
-            return { point: last, completed: latlngs, remaining: [last] };
+            const prev = latlngs[latlngs.length - 2];
+            return { point: last, completed: latlngs, remaining: [last], headingLng: last[1] - prev[1] };
         }
 
         const segLengths = [];
@@ -367,14 +374,16 @@
                 ];
                 completed.push(pt);
                 const remaining = [pt, ...latlngs.slice(i + 1)];
-                return { point: pt, completed, remaining };
+                const headingLng = latlngs[i + 1][1] - latlngs[i][1];
+                return { point: pt, completed, remaining, headingLng };
             }
             completed.push(latlngs[i + 1]);
             target -= segLengths[i];
         }
 
         const last = latlngs[latlngs.length - 1];
-        return { point: last, completed: latlngs, remaining: [last] };
+        const prev = latlngs[latlngs.length - 2];
+        return { point: last, completed: latlngs, remaining: [last], headingLng: last[1] - prev[1] };
     }
 
     function fitAsiaIndonesiaView(animate = true) {
@@ -465,10 +474,21 @@
         routesLayer = L.layerGroup().addTo(map);
         portsLayer = L.layerGroup().addTo(map);
         vesselsLayer = L.layerGroup().addTo(map);
+
+        map.on('zoomend', () => {
+            if (hasInitialFit) {
+                renderMap();
+            }
+        });
     }
 
     function renderMap() {
         if (!map) return;
+
+        if (!hasInitialFit) {
+            hasInitialFit = true;
+            fitAsiaIndonesiaView(false);
+        }
 
         routesLayer.clearLayers();
         portsLayer.clearLayers();
@@ -598,8 +618,8 @@
             }
         });
 
-        // 4. Draw active vessel markers with anti-overlap radial spread when docked at same port
-        const spotCounts = new Map();
+        // 4. Draw active vessel markers with screen-pixel anti-overlap (preferring horizontal side-by-side placement)
+        const placedPixels = [];
         const orderedVessels = [...state.shipments].sort((a, b) =>
             a.id === selectedShipmentId ? 1 : (b.id === selectedShipmentId ? -1 : 0)
         );
@@ -608,42 +628,95 @@
             const data = tracksById.get(item.id);
             if (!data) return;
 
+            const isSailing = ['departed', 'in_transit', 'transshipment'].includes(item.status);
             let [lat, lng] = data.slice.point;
-            const spotKey = `${Math.round(lat * 4)},${Math.round(lng * 4)}`;
-            const countAtSpot = spotCounts.get(spotKey) || 0;
-            spotCounts.set(spotKey, countAtSpot + 1);
+            let ptPx = map.latLngToContainerPoint([lat, lng]);
 
-            if (countAtSpot > 0) {
-                const angle = (countAtSpot * 2.1) - 0.6;
-                const spread = 0.32;
-                lat += Math.sin(angle) * spread;
-                lng += Math.cos(angle) * spread;
+            const isTooClosePx = (cand) => placedPixels.some(p => {
+                const minDist = (isSailing && p.isSailing) ? 48 : (isSailing || p.isSailing ? 34 : 16);
+                return Math.hypot(cand.x - p.x, cand.y - p.y) < minDist;
+            });
+
+            if (isTooClosePx(ptPx)) {
+                const gap = isSailing ? 48 : 18;
+                const offsets = [
+                    [gap, 0],
+                    [-gap, 0],
+                    [gap, gap * 0.75],
+                    [-gap, gap * 0.75],
+                    [gap, -gap * 0.75],
+                    [-gap, -gap * 0.75],
+                    [gap * 1.65, 0],
+                    [-gap * 1.65, 0],
+                ];
+                for (const [dx, dy] of offsets) {
+                    const cand = L.point(ptPx.x + dx, ptPx.y + dy);
+                    if (!isTooClosePx(cand)) {
+                        ptPx = cand;
+                        const adj = map.containerPointToLatLng(cand);
+                        lat = adj.lat;
+                        lng = adj.lng;
+                        break;
+                    }
+                }
             }
 
+            placedPixels.push({ x: ptPx.x, y: ptPx.y, isSailing });
             vesselPositionsById.set(item.id, [lat, lng]);
 
             const color = toneColor(item);
             const isSel = item.id === selectedShipmentId;
             const showPulse = isSel || item.is_delayed;
+            // Base isometric illustration faces SW (west); flip horizontally when heading east
+            const faceEast = (data.slice.headingLng ?? -1) > 0;
+            const shipGlow = isSel
+                ? `drop-shadow(0 0 8px ${color}) drop-shadow(0 3px 6px rgba(0,0,0,0.85))`
+                : `drop-shadow(0 0 4px ${color}88) drop-shadow(0 3px 5px rgba(0,0,0,0.75))`;
+
+            const markerInner = isSailing
+                ? `<span class="vessel-ship-wrap">
+                        <img src="${shipIconUrl}" class="vessel-ship-img ${faceEast ? 'face-east' : ''}" style="filter:${shipGlow};" alt="" draggable="false">
+                        <span class="vessel-status-pip" style="background:${color};"></span>
+                   </span>`
+                : `<span class="vessel-dot" style="background:${color};"></span>`;
+
+            let tagPosClass = '';
+            if (isSel) {
+                const topBlocked = placedPixels.some(p =>
+                    p !== placedPixels[placedPixels.length - 1] &&
+                    Math.abs(p.x - ptPx.x) < 70 &&
+                    p.y < ptPx.y &&
+                    p.y > ptPx.y - 62
+                );
+                if (topBlocked) {
+                    const rightBlocked = placedPixels.some(p =>
+                        p !== placedPixels[placedPixels.length - 1] &&
+                        p.x > ptPx.x &&
+                        p.x < ptPx.x + 125 &&
+                        Math.abs(p.y - ptPx.y) < 32
+                    );
+                    tagPosClass = rightBlocked ? 'tag-left' : 'tag-right';
+                }
+            }
 
             const iconHtml = `
-                <div class="vessel-beacon ${isSel ? 'selected' : ''}">
+                <div class="vessel-beacon ${isSailing ? 'sailing' : ''} ${isSel ? 'selected' : ''}">
                     ${showPulse ? `<span class="vessel-pulse" style="background:${color};"></span>` : ''}
-                    <span class="vessel-dot" style="background:${color};"></span>
-                    ${isSel ? `<span class="vessel-tag" style="color:${color};">${escHtml(item.shipment_code)}</span>` : ''}
+                    ${markerInner}
+                    ${isSel ? `<span class="vessel-tag ${tagPosClass}" style="color:${color};">${escHtml(item.shipment_code)}</span>` : ''}
                 </div>
             `;
 
             const icon = L.divIcon({
                 className: 'vessel-marker-icon',
                 html: iconHtml,
-                iconSize: [24, 24],
-                iconAnchor: [12, 12],
+                iconSize: isSailing ? [48, 38] : [24, 24],
+                iconAnchor: isSailing ? [24, 19] : [12, 12],
             });
 
             const vesselMarker = L.marker([lat, lng], {
                 icon,
-                zIndexOffset: isSel ? 1000 : (item.is_delayed ? 500 : 100),
+                zIndexOffset: isSel ? 1000 : (isSailing ? 700 : (item.is_delayed ? 500 : 100)),
             });
 
             const delayInfo = item.is_delayed
@@ -658,7 +731,7 @@
                 delayInfo,
                 {
                     direction: 'top',
-                    offset: [0, -14],
+                    offset: isSailing ? [0, -20] : [0, -14],
                     className: 'vesstrack-tooltip',
                 }
             );
@@ -670,11 +743,6 @@
 
             vesselMarker.addTo(vesselsLayer);
         });
-
-        if (!hasInitialFit) {
-            hasInitialFit = true;
-            fitAsiaIndonesiaView(false);
-        }
     }
 
     function renderFocus() {

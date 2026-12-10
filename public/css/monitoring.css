@@ -244,6 +244,13 @@ html, body {
   margin-right: 5px;
 }
 
+.legend-ship {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
 .map-canvas {
   position: relative;
   background: #212227;
@@ -321,7 +328,7 @@ html, body {
   text-decoration: underline;
 }
 
-/* Custom Vessel Beacon Markers */
+/* Custom Vessel Beacon & Sailing Ship Markers */
 .vessel-marker-icon {
   background: transparent;
   border: none;
@@ -337,6 +344,11 @@ html, body {
   cursor: pointer;
 }
 
+.vessel-beacon.sailing {
+  width: 48px;
+  height: 38px;
+}
+
 .vessel-pulse {
   position: absolute;
   width: 24px;
@@ -344,6 +356,14 @@ html, body {
   border-radius: 999px;
   opacity: 0.35;
   animation: vesselPulse 2s ease-out infinite;
+}
+
+.vessel-beacon.sailing .vessel-pulse {
+  width: 44px;
+  height: 22px;
+  bottom: 2px;
+  border-radius: 999px;
+  opacity: 0.45;
 }
 
 .vessel-dot {
@@ -367,6 +387,48 @@ html, body {
   transform: scale(1.18);
 }
 
+.vessel-ship-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease;
+}
+
+.vessel-beacon.sailing:hover .vessel-ship-wrap {
+  transform: translateY(-2px) scale(1.12);
+}
+
+.map-leaflet .vessel-beacon .vessel-ship-img {
+  width: 42px;
+  height: 31px;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.75));
+  transition: width 0.15s ease, height 0.15s ease, filter 0.15s ease;
+}
+
+.map-leaflet .vessel-beacon.selected .vessel-ship-img {
+  width: 50px;
+  height: 37px;
+}
+
+.map-leaflet .vessel-beacon .vessel-ship-img.face-east {
+  transform: scaleX(-1);
+}
+
+.vessel-status-pip {
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1.8px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
 .vessel-tag {
   position: absolute;
   bottom: 24px;
@@ -383,6 +445,31 @@ html, body {
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.vessel-beacon.sailing .vessel-tag {
+  bottom: 40px;
+}
+
+.vessel-beacon .vessel-tag.tag-right {
+  bottom: auto;
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%);
+}
+
+.vessel-beacon .vessel-tag.tag-left {
+  bottom: auto;
+  top: 50%;
+  left: auto;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+}
+
+.legend-ship-img {
+  width: 22px;
+  height: auto;
+  display: block;
 }
 
 @keyframes vesselPulse {
