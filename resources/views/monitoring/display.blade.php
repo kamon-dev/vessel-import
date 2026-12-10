@@ -8,6 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <link rel="stylesheet" href="{{ asset('css/monitoring.css') }}">
 </head>
 <body>
@@ -83,14 +84,15 @@
             <div class="tv-panel-head">
                 <h2 class="tv-panel-title">Peta Jalur Pelayaran Asia – Indonesia (Live Progress)</h2>
                 <div class="tv-legend">
+                    <span><i class="legend-dot" style="background:#4f6ef7; border:1.5px solid #fff;"></i>Port Origin / Hub</span>
+                    <span><i class="legend-dot" style="background:#10b981; border:1.5px solid #fff;"></i>POD Indonesia</span>
                     <span><i class="legend-dot" style="background:#22d3ee;"></i>Sailing</span>
-                    <span><i class="legend-dot" style="background:#f59e0b;"></i>Transshipment / Warning</span>
-                    <span><i class="legend-dot" style="background:#10b981;"></i>Arrived POD</span>
+                    <span><i class="legend-dot" style="background:#f59e0b;"></i>Transshipment</span>
                     <span><i class="legend-dot" style="background:#ef4444;"></i>Delayed</span>
                 </div>
             </div>
             <div class="map-canvas">
-                <svg id="maritimeMap" class="map-svg" viewBox="0 0 860 320" role="img" aria-label="Peta Jalur Pelayaran Vessel Import"></svg>
+                <div id="maritimeMap" class="map-leaflet" role="region" aria-label="Peta Jalur Pelayaran Vessel Import"></div>
             </div>
         </div>
 
@@ -143,20 +145,88 @@
     </div>
 </footer>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 (function () {
-    const feedUrl = "{{ route('api.monitoring.feed') }}";
+    const feedUrl = "{{ route('api.monitoring.feed', [], false) }}";
     let state = @json($payload);
     let selectedShipmentId = state.shipments.length ? state.shipments[0].id : null;
     let countdown = 30;
+    let map = null;
+    let routesLayer = null;
+    let portsLayer = null;
+    let vesselsLayer = null;
+    let hasInitialFit = false;
+    let vesselPositionsById = new Map();
 
-    // Geo projection for East & Southeast Asia -> Indonesia (lng: 95..145, lat: -12..40)
-    function project(lat, lng) {
-        const minLng = 95, maxLng = 144;
-        const minLat = -11, maxLat = 40;
-        const x = 44 + ((lng - minLng) / (maxLng - minLng)) * 772;
-        const y = 24 + ((maxLat - lat) / (maxLat - minLat)) * 272;
-        return { x, y };
+    // Realistic Asia -> Indonesia maritime sea-lane intermediate waypoints (lat, lng)
+    // Ensures vessel tracks follow real straits & open seas instead of cutting across land.
+    const SEA_LANE_CORRIDORS = {
+        'JPYOK->SGSIN': [
+            [34.2, 139.8], [31.5, 134.0], [21.2, 121.2], [16.0, 115.5],
+            [9.5, 110.2], [3.2, 105.5], [1.35, 104.35],
+        ],
+        'JPNGO->SGSIN': [
+            [34.1, 137.2], [31.5, 133.5], [21.2, 121.2], [16.0, 115.5],
+            [9.5, 110.2], [3.2, 105.5], [1.35, 104.35],
+        ],
+        'JPNGO->IDSUB': [
+            [34.1, 137.2], [31.0, 133.0], [21.2, 121.2], [14.5, 115.5],
+            [6.5, 111.0], [2.2, 107.8], [-0.5, 108.0], [-2.8, 109.0],
+            [-5.8, 111.8], [-6.8, 112.75],
+        ],
+        'JPYOK->IDTPP': [
+            [34.2, 139.8], [31.5, 134.0], [21.2, 121.2], [14.5, 115.0],
+            [6.5, 109.5], [0.8, 106.8], [-2.6, 107.0], [-5.2, 106.9],
+        ],
+        'CNSHA->SGSIN': [
+            [30.2, 122.9], [26.5, 121.2], [23.5, 119.0], [20.0, 115.5],
+            [13.5, 111.5], [8.0, 108.5], [3.2, 105.5], [1.35, 104.35],
+        ],
+        'CNNGB->IDTPP': [
+            [29.5, 122.7], [26.5, 121.2], [23.5, 119.0], [19.5, 115.2],
+            [12.5, 111.2], [5.5, 108.2], [0.8, 106.8], [-2.6, 107.0], [-5.2, 106.9],
+        ],
+        'CNSZX->IDTPP': [
+            [21.8, 114.6], [16.0, 112.5], [10.0, 109.8], [4.5, 107.5],
+            [0.8, 106.8], [-2.6, 107.0], [-5.2, 106.9],
+        ],
+        'TWKHH->IDTPP': [
+            [21.2, 119.0], [15.5, 114.5], [9.5, 110.5], [4.5, 108.0],
+            [0.8, 107.0], [-2.6, 107.0], [-5.2, 106.9],
+        ],
+        'KRPUS->MYPKG': [
+            [33.5, 128.0], [29.5, 124.2], [26.0, 121.0], [23.5, 119.0],
+            [19.5, 115.0], [12.5, 111.2], [7.5, 108.0], [3.0, 105.4],
+            [1.30, 104.30], [1.16, 103.75], [1.65, 102.75], [2.15, 102.05], [2.65, 101.45],
+        ],
+        'KRPUS->SGSIN': [
+            [33.5, 128.0], [29.5, 124.2], [26.0, 121.0], [23.5, 119.0],
+            [19.5, 115.0], [12.5, 111.2], [7.5, 108.0], [3.0, 105.4], [1.35, 104.35],
+        ],
+        'MYPKG->IDTPP': [
+            [2.65, 101.45], [2.15, 102.05], [1.65, 102.75], [1.16, 103.75],
+            [1.22, 104.42], [0.4, 105.2], [-0.8, 106.2], [-2.6, 107.0], [-5.2, 106.9],
+        ],
+        'SGSIN->IDTPP': [
+            [1.22, 104.42], [0.4, 105.2], [-0.8, 106.2], [-2.6, 107.0], [-5.2, 106.9],
+        ],
+        'SGSIN->IDSUB': [
+            [1.22, 104.42], [0.4, 105.5], [-0.8, 107.3], [-2.8, 109.0],
+            [-5.6, 111.5], [-6.8, 112.75],
+        ],
+        'THLCH->SGSIN': [
+            [11.8, 101.1], [8.5, 102.6], [4.8, 104.4], [2.2, 104.8], [1.30, 104.35],
+        ],
+    };
+
+    function escHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function toneColor(item) {
@@ -164,7 +234,7 @@
         if (['arrived_pod', 'customs_clearance', 'warehouse_delivery'].includes(item.status)) return '#10b981';
         if (item.status === 'transshipment') return '#f59e0b';
         if (['departed', 'in_transit'].includes(item.status)) return '#22d3ee';
-        return '#94a3b8';
+        return '#60a5fa';
     }
 
     function statusBadgeClass(item) {
@@ -182,200 +252,422 @@
         return 'slate';
     }
 
-    function interpolateAlongWaypoints(waypoints, progressPct) {
-        if (!waypoints || waypoints.length === 0) return { x: 400, y: 160 };
-        const pts = waypoints.map(w => project(w.lat, w.lng));
-        if (pts.length === 1 || progressPct <= 0) return pts[0];
-        if (progressPct >= 100) return pts[pts.length - 1];
+    function portTypeLabel(type) {
+        if (type === 'destination') return 'POD Indonesia (Tujuan)';
+        if (type === 'hub') return 'Transshipment Hub';
+        return 'Origin Port (POL)';
+    }
+
+    // Centripetal Catmull-Rom smoothing (alpha = 0.5) prevents cusps & overshoot across narrow straits
+    function smoothLatLngs(points, stepsPerSegment = 6) {
+        if (points.length < 3) return points;
+        const out = [points[0]];
+        const alpha = 0.5;
+        const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+        for (let i = 0; i < points.length - 1; i++) {
+            const p0 = points[Math.max(0, i - 1)];
+            const p1 = points[i];
+            const p2 = points[i + 1];
+            const p3 = points[Math.min(points.length - 1, i + 2)];
+
+            const d01 = Math.max(dist(p0, p1), 1e-4);
+            const d12 = Math.max(dist(p1, p2), 1e-4);
+            const d23 = Math.max(dist(p2, p3), 1e-4);
+
+            const t0 = 0;
+            const t1 = t0 + Math.pow(d01, alpha);
+            const t2 = t1 + Math.pow(d12, alpha);
+            const t3 = t2 + Math.pow(d23, alpha);
+
+            for (let s = 1; s <= stepsPerSegment; s++) {
+                const t = t1 + ((t2 - t1) * s) / stepsPerSegment;
+                const blend = (a, b, ta, tb) => {
+                    const denom = tb - ta || 1;
+                    return [
+                        ((tb - t) / denom) * a[0] + ((t - ta) / denom) * b[0],
+                        ((tb - t) / denom) * a[1] + ((t - ta) / denom) * b[1],
+                    ];
+                };
+                const A1 = blend(p0, p1, t0, t1);
+                const A2 = blend(p1, p2, t1, t2);
+                const A3 = blend(p2, p3, t2, t3);
+                const B1 = blend(A1, A2, t0, t2);
+                const B2 = blend(A2, A3, t1, t3);
+                out.push(blend(B1, B2, t1, t2));
+            }
+        }
+        return out;
+    }
+
+    function buildMaritimeTrack(waypoints) {
+        if (!waypoints || waypoints.length === 0) return [];
+        const valid = waypoints.filter(w => w.lat != null && w.lng != null);
+        if (valid.length === 0) return [];
+        if (valid.length === 1) return [[valid[0].lat, valid[0].lng]];
+
+        const raw = [[valid[0].lat, valid[0].lng]];
+        for (let i = 0; i < valid.length - 1; i++) {
+            const from = valid[i];
+            const to = valid[i + 1];
+            const key = `${from.code}->${to.code}`;
+            const revKey = `${to.code}->${from.code}`;
+
+            if (SEA_LANE_CORRIDORS[key]) {
+                SEA_LANE_CORRIDORS[key].forEach(pt => raw.push(pt));
+            } else if (SEA_LANE_CORRIDORS[revKey]) {
+                [...SEA_LANE_CORRIDORS[revKey]].reverse().forEach(pt => raw.push(pt));
+            } else {
+                // Gentle sea-curve fallback for custom user-defined routes
+                const midLat = (from.lat + to.lat) / 2;
+                const midLng = (from.lng + to.lng) / 2;
+                const dLat = to.lat - from.lat;
+                const dLng = to.lng - from.lng;
+                raw.push([midLat - dLng * 0.08, midLng + dLat * 0.08]);
+            }
+            raw.push([to.lat, to.lng]);
+        }
+        return smoothLatLngs(raw, 6);
+    }
+
+    function sliceTrackAtProgress(latlngs, progressPct) {
+        if (!latlngs || latlngs.length === 0) {
+            return { point: [6.0, 112.0], completed: [], remaining: [] };
+        }
+        if (latlngs.length === 1 || progressPct <= 0) {
+            return { point: latlngs[0], completed: [latlngs[0]], remaining: latlngs };
+        }
+        if (progressPct >= 100) {
+            const last = latlngs[latlngs.length - 1];
+            return { point: last, completed: latlngs, remaining: [last] };
+        }
 
         const segLengths = [];
         let total = 0;
-        for (let i = 0; i < pts.length - 1; i++) {
-            const d = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+        for (let i = 0; i < latlngs.length - 1; i++) {
+            const avgLatRad = ((latlngs[i][0] + latlngs[i + 1][0]) / 2) * (Math.PI / 180);
+            const dLat = latlngs[i + 1][0] - latlngs[i][0];
+            const dLng = (latlngs[i + 1][1] - latlngs[i][1]) * Math.cos(avgLatRad);
+            const d = Math.hypot(dLat, dLng);
             segLengths.push(d);
             total += d;
         }
+
         let target = (progressPct / 100) * total;
+        const completed = [latlngs[0]];
+
         for (let i = 0; i < segLengths.length; i++) {
             if (target <= segLengths[i] || i === segLengths.length - 1) {
                 const ratio = segLengths[i] > 0 ? target / segLengths[i] : 0;
-                return {
-                    x: pts[i].x + (pts[i + 1].x - pts[i].x) * ratio,
-                    y: pts[i].y + (pts[i + 1].y - pts[i].y) * ratio,
-                };
+                const pt = [
+                    latlngs[i][0] + (latlngs[i + 1][0] - latlngs[i][0]) * ratio,
+                    latlngs[i][1] + (latlngs[i + 1][1] - latlngs[i][1]) * ratio,
+                ];
+                completed.push(pt);
+                const remaining = [pt, ...latlngs.slice(i + 1)];
+                return { point: pt, completed, remaining };
             }
+            completed.push(latlngs[i + 1]);
             target -= segLengths[i];
         }
-        return pts[pts.length - 1];
+
+        const last = latlngs[latlngs.length - 1];
+        return { point: last, completed: latlngs, remaining: [last] };
+    }
+
+    function fitAsiaIndonesiaView(animate = true) {
+        if (!map) return;
+        const pts = state.ports
+            .filter(p => p.lat != null && p.lng != null)
+            .map(p => [p.lat, p.lng]);
+
+        if (pts.length >= 2) {
+            const bounds = L.latLngBounds(pts);
+            const fittedZoom = map.getBoundsZoom(bounds, false, L.point(24, 24));
+            // Keep zoom >= 3.75 so Leaflet loads Esri zoom-4 tiles with clean country labels (no Africa/Middle East clutter)
+            const targetZoom = Math.min(4.5, Math.max(3.75, fittedZoom));
+            const nw = map.project(bounds.getNorthWest(), targetZoom);
+            const se = map.project(bounds.getSouthEast(), targetZoom);
+            const center = map.unproject(nw.add(se).divideBy(2), targetZoom);
+            map.setView(center, targetZoom, { animate });
+        } else {
+            map.setView([14.5, 116.5], 4, { animate });
+        }
+    }
+
+    function initMap() {
+        const container = document.getElementById('maritimeMap');
+        if (!container) return;
+        if (typeof L === 'undefined') {
+            container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#94a3b8;font-size:13px;">Peta Leaflet gagal dimuat. Periksa koneksi internet Anda.</div>';
+            return;
+        }
+
+        map = L.map(container, {
+            center: [14.5, 116.5],
+            zoom: 4,
+            minZoom: 3,
+            maxZoom: 16,
+            zoomSnap: 0.25,
+            zoomDelta: 0.5,
+            worldCopyJump: true,
+            maxBounds: [[-65, -180], [80, 180]],
+            maxBoundsViscosity: 0.85,
+        });
+
+        // Pane for Esri Dark Gray country/ocean labels above base tiles, below shipping lanes & markers
+        map.createPane('referencePane');
+        map.getPane('referencePane').style.zIndex = 250;
+        map.getPane('referencePane').style.pointerEvents = 'none';
+
+        // Esri World Dark Gray Canvas (exact realistic dark basemap + reference labels)
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors',
+            maxZoom: 16,
+            minZoom: 3,
+        }).addTo(map);
+
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+            maxZoom: 16,
+            minZoom: 6,
+            opacity: 0.88,
+            pane: 'referencePane',
+        }).addTo(map);
+
+        // Reset View control matching the dark zoom bar
+        const ResetViewControl = L.Control.extend({
+            options: { position: 'topleft' },
+            onAdd: function () {
+                const wrap = L.DomUtil.create('div', 'leaflet-bar leaflet-control leaflet-control-reset');
+                const btn = L.DomUtil.create('a', '', wrap);
+                btn.href = '#';
+                btn.title = 'Reset Tampilan Asia – Indonesia';
+                btn.setAttribute('role', 'button');
+                btn.setAttribute('aria-label', 'Reset Tampilan Peta');
+                btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>';
+                L.DomEvent.disableClickPropagation(wrap);
+                L.DomEvent.on(btn, 'click', function (e) {
+                    L.DomEvent.preventDefault(e);
+                    fitAsiaIndonesiaView(true);
+                });
+                return wrap;
+            },
+        });
+        map.addControl(new ResetViewControl());
+
+        routesLayer = L.layerGroup().addTo(map);
+        portsLayer = L.layerGroup().addTo(map);
+        vesselsLayer = L.layerGroup().addTo(map);
     }
 
     function renderMap() {
-        const svg = document.getElementById('maritimeMap');
-        const ns = 'http://www.w3.org/2000/svg';
-        svg.innerHTML = '';
+        if (!map) return;
 
-        // Subtle simplified regional landmass silhouettes for spatial context
-        const landmasses = [
-            // East China / Korea / Indochina
-            'M 60 110 L 145 92 L 210 135 L 250 110 L 340 60 L 470 30 L 560 40 L 565 78 L 495 105 L 430 135 L 330 145 L 265 160 L 210 205 L 160 225 L 145 190 L 115 160 Z',
-            // Japan archipelago
-            'M 635 68 L 690 46 L 758 34 L 772 52 L 724 72 L 664 88 Z',
-            // Taiwan
-            'M 438 118 L 448 112 L 452 132 L 442 136 Z',
-            // Philippines
-            'M 472 150 L 502 152 L 516 198 L 490 212 L 472 184 Z',
-            // Sumatra
-            'M 95 210 L 148 242 L 195 278 L 178 290 L 122 260 L 82 224 Z',
-            // Java
-            'M 196 286 L 280 292 L 346 298 L 344 308 L 268 304 L 194 297 Z',
-            // Kalimantan / Borneo
-            'M 255 216 L 325 204 L 352 240 L 322 268 L 262 258 Z',
-            // Sulawesi
-            'M 378 228 L 414 224 L 406 258 L 382 268 Z',
-        ];
+        routesLayer.clearLayers();
+        portsLayer.clearLayers();
+        vesselsLayer.clearLayers();
+        vesselPositionsById.clear();
 
-        landmasses.forEach(d => {
-            const p = document.createElementNS(ns, 'path');
-            p.setAttribute('d', d);
-            p.setAttribute('fill', '#132a42');
-            p.setAttribute('stroke', 'rgba(148,163,184,0.22)');
-            p.setAttribute('stroke-width', '1');
-            svg.appendChild(p);
-        });
+        // Keep selection valid if current filter removed the selected shipment
+        if (state.shipments.length && !state.shipments.some(s => s.id === selectedShipmentId)) {
+            selectedShipmentId = state.shipments[0].id;
+        }
 
-        // Draw shipping routes
+        const selectedItem = state.shipments.find(s => s.id === selectedShipmentId) || null;
+        const selectedPortCodes = new Set((selectedItem?.waypoints || []).map(w => w.code));
+
+        // 1. Precompute tracks & progress slices for all active shipments
+        const tracksById = new Map();
         state.shipments.forEach(item => {
-            if (!item.waypoints || item.waypoints.length < 2) return;
-            const pts = item.waypoints.map(w => project(w.lat, w.lng));
-            let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-            for (let i = 1; i < pts.length; i++) {
-                const mx = (pts[i - 1].x + pts[i].x) / 2;
-                const my = (pts[i - 1].y + pts[i].y) / 2 + 12;
-                d += ` Q ${mx.toFixed(1)} ${my.toFixed(1)} ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`;
-            }
-            const isSel = item.id === selectedShipmentId;
-            const path = document.createElementNS(ns, 'path');
-            path.setAttribute('d', d);
-            path.setAttribute('fill', 'none');
-            path.setAttribute('stroke', toneColor(item));
-            path.setAttribute('stroke-width', isSel ? '2.8' : '1.5');
-            path.setAttribute('stroke-opacity', isSel ? '0.95' : '0.45');
-            path.setAttribute('stroke-dasharray', item.is_delayed ? '6 4' : (isSel ? '' : '4 4'));
-            svg.appendChild(path);
+            const track = buildMaritimeTrack(item.waypoints);
+            const slice = sliceTrackAtProgress(track, item.progress);
+            tracksById.set(item.id, { track, slice });
         });
 
-        // Draw ports with smart non-overlapping label offsets
-        const labelOffsets = {
-            CNSHA: { dx: 8, dy: -6, anchor: 'start' },
-            CNNGB: { dx: -8, dy: 11, anchor: 'end' },
-            JPYOK: { dx: 8, dy: -4, anchor: 'start' },
-            JPNGO: { dx: -8, dy: 11, anchor: 'end' },
-            KRPUS: { dx: -8, dy: -5, anchor: 'end' },
-            TWKHH: { dx: 8, dy: 4, anchor: 'start' },
-            CNSZX: { dx: -8, dy: 4, anchor: 'end' },
-            SGSIN: { dx: 8, dy: 4, anchor: 'start' },
-            MYPKG: { dx: -8, dy: -4, anchor: 'end' },
-            IDTPP: { dx: -8, dy: 14, anchor: 'end' },
-            IDSUB: { dx: 8, dy: 13, anchor: 'start' },
-        };
+        // 2. Draw shipping lanes (selected shipment drawn last so it sits on top)
+        const orderedForRoutes = [...state.shipments].sort((a, b) =>
+            a.id === selectedShipmentId ? 1 : (b.id === selectedShipmentId ? -1 : 0)
+        );
 
-        state.ports.forEach(port => {
-            if (port.lat == null || port.lng == null) return;
-            const { x, y } = project(port.lat, port.lng);
-            const isDest = port.port_type === 'destination';
-            const isHub = port.port_type === 'hub';
-            const off = labelOffsets[port.code] || { dx: 7, dy: -4, anchor: 'start' };
+        orderedForRoutes.forEach(item => {
+            const data = tracksById.get(item.id);
+            if (!data || data.track.length < 2) return;
 
-            const dot = document.createElementNS(ns, 'circle');
-            dot.setAttribute('cx', x);
-            dot.setAttribute('cy', y);
-            dot.setAttribute('r', isDest ? '4.5' : (isHub ? '4' : '3'));
-            dot.setAttribute('fill', isDest ? '#10b981' : (isHub ? '#f59e0b' : '#cbd5e1'));
-            dot.setAttribute('stroke', '#07121e');
-            dot.setAttribute('stroke-width', '1.5');
-            svg.appendChild(dot);
-
-            const label = document.createElementNS(ns, 'text');
-            label.setAttribute('x', x + off.dx);
-            label.setAttribute('y', y + off.dy);
-            label.setAttribute('text-anchor', off.anchor);
-            label.setAttribute('fill', isDest ? '#6ee7b7' : '#94a3b8');
-            label.setAttribute('font-size', isDest ? '10.5' : '9.5');
-            label.setAttribute('font-family', 'JetBrains Mono, monospace');
-            label.setAttribute('font-weight', isDest ? '700' : '600');
-            label.textContent = port.code;
-            svg.appendChild(label);
-        });
-
-        // Draw active vessel markers (draw selected last so it stays on top)
-        const orderedShipments = [...state.shipments].sort((a, b) => (a.id === selectedShipmentId ? 1 : (b.id === selectedShipmentId ? -1 : 0)));
-        orderedShipments.forEach((item, idx) => {
-            const pos = interpolateAlongWaypoints(item.waypoints, item.progress);
-            const jitterX = (idx % 3 - 1) * 4;
-            const jitterY = (Math.floor(idx / 3) % 2) * 4;
-            const cx = pos.x + jitterX;
-            const cy = pos.y + jitterY;
             const color = toneColor(item);
             const isSel = item.id === selectedShipmentId;
 
-            const g = document.createElementNS(ns, 'g');
-            g.style.cursor = 'pointer';
-            g.addEventListener('click', () => {
+            if (isSel) {
+                // Planned remaining / full corridor (subtle dashed)
+                const plannedLine = L.polyline(data.track, {
+                    color,
+                    weight: 2.2,
+                    opacity: 0.42,
+                    dashArray: '6 6',
+                    lineCap: 'round',
+                    lineJoin: 'round',
+                });
+                plannedLine.on('click', () => {
+                    selectedShipmentId = item.id;
+                    renderAll();
+                });
+                plannedLine.addTo(routesLayer);
+
+                // Completed voyage progress (crisp solid glowing track)
+                if (data.slice.completed.length >= 2) {
+                    L.polyline(data.slice.completed, {
+                        color,
+                        weight: 3.4,
+                        opacity: 0.95,
+                        dashArray: item.is_delayed ? '8 5' : null,
+                        lineCap: 'round',
+                        lineJoin: 'round',
+                        interactive: false,
+                    }).addTo(routesLayer);
+                }
+            } else {
+                const line = L.polyline(data.track, {
+                    color,
+                    weight: 1.6,
+                    opacity: 0.34,
+                    dashArray: item.is_delayed ? '6 5' : '4 6',
+                    lineCap: 'round',
+                    lineJoin: 'round',
+                });
+                line.on('click', () => {
+                    selectedShipmentId = item.id;
+                    renderAll();
+                });
+                line.addTo(routesLayer);
+            }
+        });
+
+        // 3. Draw port markers (clean blue/emerald white-bordered circles matching Esri Dark Canvas style)
+        state.ports.forEach(port => {
+            if (port.lat == null || port.lng == null) return;
+            const isDest = port.port_type === 'destination';
+            const isHub = port.port_type === 'hub';
+            const isOnSelectedRoute = selectedPortCodes.has(port.code);
+
+            const fillColor = isDest ? '#10b981' : '#4f6ef7';
+            const radius = isDest ? 6.5 : (isHub ? 6 : 5.5);
+
+            const marker = L.circleMarker([port.lat, port.lng], {
+                radius: isOnSelectedRoute ? radius + 1 : radius,
+                fillColor,
+                fillOpacity: 1,
+                color: '#ffffff',
+                weight: 2,
+                opacity: 1,
+            });
+
+            marker.bindTooltip(
+                `<div class="mono" style="font-weight:800; color:${isDest ? '#6ee7b7' : '#93c5fd'};">${escHtml(port.code)}</div>` +
+                `<div style="font-weight:700; color:#fff;">${escHtml(port.name)}</div>` +
+                `<div style="color:#94a3b8; font-size:10.5px;">${escHtml(port.country)} · ${portTypeLabel(port.port_type)}</div>`,
+                {
+                    direction: 'top',
+                    offset: [0, -8],
+                    className: 'vesstrack-tooltip',
+                }
+            );
+
+            marker.addTo(portsLayer);
+
+            // Show subtle compact code badge only for ports along the focused vessel's route
+            if (isOnSelectedRoute) {
+                const labelMarker = L.circleMarker([port.lat, port.lng], {
+                    radius: 0,
+                    opacity: 0,
+                    fillOpacity: 0,
+                    interactive: false,
+                });
+                labelMarker.bindTooltip(escHtml(port.code), {
+                    permanent: true,
+                    direction: isDest ? 'bottom' : 'right',
+                    offset: isDest ? [0, 9] : [9, 0],
+                    className: `port-code-label ${isDest ? 'dest' : ''}`,
+                });
+                labelMarker.addTo(portsLayer);
+            }
+        });
+
+        // 4. Draw active vessel markers with anti-overlap radial spread when docked at same port
+        const spotCounts = new Map();
+        const orderedVessels = [...state.shipments].sort((a, b) =>
+            a.id === selectedShipmentId ? 1 : (b.id === selectedShipmentId ? -1 : 0)
+        );
+
+        orderedVessels.forEach(item => {
+            const data = tracksById.get(item.id);
+            if (!data) return;
+
+            let [lat, lng] = data.slice.point;
+            const spotKey = `${Math.round(lat * 4)},${Math.round(lng * 4)}`;
+            const countAtSpot = spotCounts.get(spotKey) || 0;
+            spotCounts.set(spotKey, countAtSpot + 1);
+
+            if (countAtSpot > 0) {
+                const angle = (countAtSpot * 2.1) - 0.6;
+                const spread = 0.32;
+                lat += Math.sin(angle) * spread;
+                lng += Math.cos(angle) * spread;
+            }
+
+            vesselPositionsById.set(item.id, [lat, lng]);
+
+            const color = toneColor(item);
+            const isSel = item.id === selectedShipmentId;
+            const showPulse = isSel || item.is_delayed;
+
+            const iconHtml = `
+                <div class="vessel-beacon ${isSel ? 'selected' : ''}">
+                    ${showPulse ? `<span class="vessel-pulse" style="background:${color};"></span>` : ''}
+                    <span class="vessel-dot" style="background:${color};"></span>
+                    ${isSel ? `<span class="vessel-tag" style="color:${color};">${escHtml(item.shipment_code)}</span>` : ''}
+                </div>
+            `;
+
+            const icon = L.divIcon({
+                className: 'vessel-marker-icon',
+                html: iconHtml,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+            });
+
+            const vesselMarker = L.marker([lat, lng], {
+                icon,
+                zIndexOffset: isSel ? 1000 : (item.is_delayed ? 500 : 100),
+            });
+
+            const delayInfo = item.is_delayed
+                ? `<div style="color:#fca5a5; font-weight:700; margin-top:2px;">⚠ DELAY +${item.delay_days} HARI</div>`
+                : '';
+
+            vesselMarker.bindTooltip(
+                `<div class="mono" style="font-weight:800; color:${color};">${escHtml(item.shipment_code)}</div>` +
+                `<div style="font-weight:700; color:#fff;">${escHtml(item.vessel_name)} <span style="color:#94a3b8; font-weight:500;">${escHtml(item.voyage_number)}</span></div>` +
+                `<div class="mono" style="color:#67e8f9; font-size:10.5px;">${escHtml(item.route_chain)}</div>` +
+                `<div style="color:#cbd5e1; font-size:10.5px; margin-top:2px;">${escHtml(item.status_label)} · <strong>${item.progress}%</strong></div>` +
+                delayInfo,
+                {
+                    direction: 'top',
+                    offset: [0, -14],
+                    className: 'vesstrack-tooltip',
+                }
+            );
+
+            vesselMarker.on('click', () => {
                 selectedShipmentId = item.id;
                 renderAll();
             });
 
-            if (isSel || item.is_delayed) {
-                const ring = document.createElementNS(ns, 'circle');
-                ring.setAttribute('cx', cx);
-                ring.setAttribute('cy', cy);
-                ring.setAttribute('r', isSel ? '12' : '9.5');
-                ring.setAttribute('fill', color);
-                ring.setAttribute('fill-opacity', '0.22');
-                g.appendChild(ring);
-            }
-
-            const marker = document.createElementNS(ns, 'circle');
-            marker.setAttribute('cx', cx);
-            marker.setAttribute('cy', cy);
-            marker.setAttribute('r', isSel ? '6.5' : '5');
-            marker.setAttribute('fill', color);
-            marker.setAttribute('stroke', '#ffffff');
-            marker.setAttribute('stroke-width', isSel ? '2' : '1.2');
-            g.appendChild(marker);
-
-            if (isSel) {
-                const pillW = 94;
-                const pillH = 18;
-                const pillX = Math.min(758, Math.max(8, cx - pillW / 2));
-                const pillY = Math.max(6, cy - 26);
-
-                const bg = document.createElementNS(ns, 'rect');
-                bg.setAttribute('x', pillX);
-                bg.setAttribute('y', pillY);
-                bg.setAttribute('width', pillW);
-                bg.setAttribute('height', pillH);
-                bg.setAttribute('rx', '5');
-                bg.setAttribute('fill', '#07121e');
-                bg.setAttribute('fill-opacity', '0.92');
-                bg.setAttribute('stroke', color);
-                bg.setAttribute('stroke-width', '1');
-                g.appendChild(bg);
-
-                const tag = document.createElementNS(ns, 'text');
-                tag.setAttribute('x', pillX + pillW / 2);
-                tag.setAttribute('y', pillY + 12.5);
-                tag.setAttribute('text-anchor', 'middle');
-                tag.setAttribute('fill', '#ffffff');
-                tag.setAttribute('font-size', '10');
-                tag.setAttribute('font-family', 'JetBrains Mono, monospace');
-                tag.setAttribute('font-weight', '700');
-                tag.textContent = item.shipment_code;
-                g.appendChild(tag);
-            }
-
-            svg.appendChild(g);
+            vesselMarker.addTo(vesselsLayer);
         });
+
+        if (!hasInitialFit) {
+            hasInitialFit = true;
+            fitAsiaIndonesiaView(false);
+        }
     }
 
     function renderFocus() {
@@ -510,6 +802,10 @@
             row.addEventListener('click', () => {
                 selectedShipmentId = Number(row.dataset.id);
                 renderAll();
+                const pos = vesselPositionsById.get(selectedShipmentId);
+                if (map && pos && !map.getBounds().pad(-0.1).contains(pos)) {
+                    map.panTo(pos, { animate: true, duration: 0.45 });
+                }
             });
         });
     }
@@ -562,15 +858,19 @@
         const params = new URLSearchParams();
         if (dest) params.set('destination', dest);
         if (filter) params.set('filter', filter);
+        const query = params.toString();
+        const url = query ? `${feedUrl}?${query}` : feedUrl;
 
         try {
-            const res = await fetch(`${feedUrl}?${params.toString()}`, { headers: { 'Accept': 'application/json' } });
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
             if (!res.ok) return;
             state = await res.json();
-            countdown = 30;
             renderAll();
         } catch (e) {
             console.error('Monitoring refresh error', e);
+        } finally {
+            countdown = 30;
+            document.getElementById('refreshCountdown').textContent = countdown;
         }
     }
 
@@ -597,6 +897,13 @@
         }
     });
 
+    document.addEventListener('fullscreenchange', () => {
+        setTimeout(() => map?.invalidateSize(), 150);
+    });
+    window.addEventListener('resize', () => {
+        map?.invalidateSize();
+    });
+
     setInterval(() => {
         updateClock();
         countdown--;
@@ -606,6 +913,7 @@
         document.getElementById('refreshCountdown').textContent = countdown;
     }, 1000);
 
+    initMap();
     updateClock();
     renderAll();
 })();

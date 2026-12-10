@@ -7,7 +7,6 @@ use App\Models\Port;
 use App\Models\Shipment;
 use App\Models\ShipmentAlert;
 use App\Models\Vessel;
-use App\Services\ShipmentAutomationService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -33,7 +32,12 @@ class VesselImportWorkflowTest extends TestCase
         $this->get(route('shipments.show', $draft))->assertOk()->assertSee($draft->shipment_code);
         $this->get(route('alerts.index'))->assertOk()->assertSee('Pusat Notifikasi');
         $this->get(route('logs.index'))->assertOk()->assertSee('Log Histori Perjalanan');
-        $this->get(route('monitoring.display'))->assertOk()->assertSee('VESSEL IMPORT MONITORING DISPLAY');
+        $this->get(route('monitoring.display'))
+            ->assertOk()
+            ->assertSee('VESSEL IMPORT MONITORING DISPLAY')
+            ->assertSee('leaflet@1.9.4')
+            ->assertSee('World_Dark_Gray_Base')
+            ->assertSee('id="maritimeMap"', false);
         $this->get(route('master.parts'))->assertOk()->assertSee('PN-SRV-4500A');
         $this->get(route('master.vessels-routes'))->assertOk()->assertSee('MV ONE Apus');
     }
