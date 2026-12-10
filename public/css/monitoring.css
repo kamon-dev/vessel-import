@@ -345,8 +345,8 @@ html, body {
 }
 
 .vessel-beacon.sailing {
-  width: 48px;
-  height: 38px;
+  width: 30px;
+  height: 30px;
 }
 
 .vessel-pulse {
@@ -359,11 +359,9 @@ html, body {
 }
 
 .vessel-beacon.sailing .vessel-pulse {
-  width: 44px;
-  height: 22px;
-  bottom: 2px;
-  border-radius: 999px;
-  opacity: 0.45;
+  width: 32px;
+  height: 32px;
+  opacity: 0.42;
 }
 
 .vessel-dot {
@@ -387,46 +385,29 @@ html, body {
   transform: scale(1.18);
 }
 
-.vessel-ship-wrap {
+.vessel-arrow-wrap {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.16s ease;
+  transition: transform 0.15s ease;
 }
 
-.vessel-beacon.sailing:hover .vessel-ship-wrap {
-  transform: translateY(-2px) scale(1.12);
+.vessel-beacon.sailing:hover .vessel-arrow-wrap {
+  transform: scale(1.18);
 }
 
-.map-leaflet .vessel-beacon .vessel-ship-img {
-  width: 42px;
-  height: 31px;
+.vessel-arrow-svg {
+  width: 22px;
+  height: 22px;
   display: block;
-  user-select: none;
-  -webkit-user-drag: none;
-  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.75));
-  transition: width 0.15s ease, height 0.15s ease, filter 0.15s ease;
+  overflow: visible;
+  transition: width 0.15s ease, height 0.15s ease;
 }
 
-.map-leaflet .vessel-beacon.selected .vessel-ship-img {
-  width: 50px;
-  height: 37px;
-}
-
-.map-leaflet .vessel-beacon .vessel-ship-img.face-east {
-  transform: scaleX(-1);
-}
-
-.vessel-status-pip {
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  border: 1.8px solid #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+.vessel-beacon.selected .vessel-arrow-svg {
+  width: 26px;
+  height: 26px;
 }
 
 .vessel-tag {
@@ -448,7 +429,7 @@ html, body {
 }
 
 .vessel-beacon.sailing .vessel-tag {
-  bottom: 40px;
+  bottom: 33px;
 }
 
 .vessel-beacon .vessel-tag.tag-right {
@@ -464,12 +445,6 @@ html, body {
   left: auto;
   right: calc(100% + 6px);
   transform: translateY(-50%);
-}
-
-.legend-ship-img {
-  width: 22px;
-  height: auto;
-  display: block;
 }
 
 @keyframes vesselPulse {

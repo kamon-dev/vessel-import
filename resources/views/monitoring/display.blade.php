@@ -59,8 +59,10 @@
                     <span><i class="legend-dot" style="background:#4f6ef7; border:1.5px solid #fff;"></i>Port Origin / Hub</span>
                     <span><i class="legend-dot" style="background:#10b981; border:1.5px solid #fff;"></i>POD Indonesia</span>
                     <span>
-                        <i class="legend-ship" aria-hidden="true">
-                            <img src="{{ asset('images/vessel-ship.webp') }}" class="legend-ship-img" alt="">
+                        <i class="legend-ship" style="color:#22d3ee;" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" style="transform:rotate(32deg);">
+                                <path d="M12 2L20 22L12 15.5L4 22Z"/>
+                            </svg>
                         </i>Sailing
                     </span>
                     <span><i class="legend-dot" style="background:#f59e0b;"></i>Transshipment</span>
@@ -155,7 +157,6 @@
 <script>
 (function () {
     const feedUrl = "{{ route('api.monitoring.feed', [], false) }}";
-    const shipIconUrl = "{{ asset('images/vessel-ship.webp') }}";
     let state = @json($payload);
     let selectedShipmentId = state.shipments.length ? state.shipments[0].id : null;
     let countdown = 30;
@@ -337,18 +338,27 @@
         return smoothLatLngs(raw, 6);
     }
 
+    function computeBearingDeg(fromPt, toPt) {
+        if (!fromPt || !toPt) return 0;
+        const avgLatRad = ((fromPt[0] + toPt[0]) / 2) * (Math.PI / 180);
+        const dLat = toPt[0] - fromPt[0];
+        const dLng = (toPt[1] - fromPt[1]) * Math.cos(avgLatRad);
+        if (Math.abs(dLat) < 1e-6 && Math.abs(dLng) < 1e-6) return 0;
+        return Math.atan2(dLng, dLat) * (180 / Math.PI);
+    }
+
     function sliceTrackAtProgress(latlngs, progressPct) {
         if (!latlngs || latlngs.length === 0) {
-            return { point: [6.0, 112.0], completed: [], remaining: [], headingLng: 1 };
+            return { point: [6.0, 112.0], completed: [], remaining: [], bearingDeg: 0 };
         }
         if (latlngs.length === 1 || progressPct <= 0) {
-            const headingLng = latlngs.length > 1 ? (latlngs[1][1] - latlngs[0][1]) : 1;
-            return { point: latlngs[0], completed: [latlngs[0]], remaining: latlngs, headingLng };
+            const bearingDeg = latlngs.length > 1 ? computeBearingDeg(latlngs[0], latlngs[Math.min(2, latlngs.length - 1)]) : 0;
+            return { point: latlngs[0], completed: [latlngs[0]], remaining: latlngs, bearingDeg };
         }
         if (progressPct >= 100) {
             const last = latlngs[latlngs.length - 1];
-            const prev = latlngs[latlngs.length - 2];
-            return { point: last, completed: latlngs, remaining: [last], headingLng: last[1] - prev[1] };
+            const prev = latlngs[Math.max(0, latlngs.length - 3)];
+            return { point: last, completed: latlngs, remaining: [last], bearingDeg: computeBearingDeg(prev, last) };
         }
 
         const segLengths = [];
@@ -374,16 +384,18 @@
                 ];
                 completed.push(pt);
                 const remaining = [pt, ...latlngs.slice(i + 1)];
-                const headingLng = latlngs[i + 1][1] - latlngs[i][1];
-                return { point: pt, completed, remaining, headingLng };
+                const ahead = latlngs[Math.min(latlngs.length - 1, i + 2)];
+                const behind = latlngs[Math.max(0, i - 1)];
+                const bearingDeg = computeBearingDeg(behind, ahead);
+                return { point: pt, completed, remaining, bearingDeg };
             }
             completed.push(latlngs[i + 1]);
             target -= segLengths[i];
         }
 
         const last = latlngs[latlngs.length - 1];
-        const prev = latlngs[latlngs.length - 2];
-        return { point: last, completed: latlngs, remaining: [last], headingLng: last[1] - prev[1] };
+        const prev = latlngs[Math.max(0, latlngs.length - 3)];
+        return { point: last, completed: latlngs, remaining: [last], bearingDeg: computeBearingDeg(prev, last) };
     }
 
     function fitAsiaIndonesiaView(animate = true) {
@@ -633,12 +645,12 @@
             let ptPx = map.latLngToContainerPoint([lat, lng]);
 
             const isTooClosePx = (cand) => placedPixels.some(p => {
-                const minDist = (isSailing && p.isSailing) ? 48 : (isSailing || p.isSailing ? 34 : 16);
+                const minDist = (isSailing && p.isSailing) ? 32 : (isSailing || p.isSailing ? 24 : 16);
                 return Math.hypot(cand.x - p.x, cand.y - p.y) < minDist;
             });
 
             if (isTooClosePx(ptPx)) {
-                const gap = isSailing ? 48 : 18;
+                const gap = isSailing ? 32 : 18;
                 const offsets = [
                     [gap, 0],
                     [-gap, 0],
@@ -667,16 +679,16 @@
             const color = toneColor(item);
             const isSel = item.id === selectedShipmentId;
             const showPulse = isSel || item.is_delayed;
-            // Base isometric illustration faces SW (west); flip horizontally when heading east
-            const faceEast = (data.slice.headingLng ?? -1) > 0;
-            const shipGlow = isSel
-                ? `drop-shadow(0 0 8px ${color}) drop-shadow(0 3px 6px rgba(0,0,0,0.85))`
-                : `drop-shadow(0 0 4px ${color}88) drop-shadow(0 3px 5px rgba(0,0,0,0.75))`;
+            const bearingDeg = Number((data.slice.bearingDeg ?? 0).toFixed(1));
+            const arrowGlow = isSel
+                ? `drop-shadow(0 0 7px ${color}) drop-shadow(0 2px 5px rgba(0,0,0,0.85))`
+                : `drop-shadow(0 2px 4px rgba(0,0,0,0.8))`;
 
             const markerInner = isSailing
-                ? `<span class="vessel-ship-wrap">
-                        <img src="${shipIconUrl}" class="vessel-ship-img ${faceEast ? 'face-east' : ''}" style="filter:${shipGlow};" alt="" draggable="false">
-                        <span class="vessel-status-pip" style="background:${color};"></span>
+                ? `<span class="vessel-arrow-wrap">
+                        <svg class="vessel-arrow-svg" viewBox="0 0 24 24" style="transform:rotate(${bearingDeg}deg); filter:${arrowGlow};" aria-hidden="true">
+                            <path d="M12 2L20 22L12 15.5L4 22Z" fill="${color}" stroke="#ffffff" stroke-width="${isSel ? '1.6' : '1.15'}" stroke-linejoin="miter"/>
+                        </svg>
                    </span>`
                 : `<span class="vessel-dot" style="background:${color};"></span>`;
 
@@ -684,16 +696,16 @@
             if (isSel) {
                 const topBlocked = placedPixels.some(p =>
                     p !== placedPixels[placedPixels.length - 1] &&
-                    Math.abs(p.x - ptPx.x) < 70 &&
+                    Math.abs(p.x - ptPx.x) < 62 &&
                     p.y < ptPx.y &&
-                    p.y > ptPx.y - 62
+                    p.y > ptPx.y - 54
                 );
                 if (topBlocked) {
                     const rightBlocked = placedPixels.some(p =>
                         p !== placedPixels[placedPixels.length - 1] &&
                         p.x > ptPx.x &&
-                        p.x < ptPx.x + 125 &&
-                        Math.abs(p.y - ptPx.y) < 32
+                        p.x < ptPx.x + 115 &&
+                        Math.abs(p.y - ptPx.y) < 26
                     );
                     tagPosClass = rightBlocked ? 'tag-left' : 'tag-right';
                 }
@@ -710,8 +722,8 @@
             const icon = L.divIcon({
                 className: 'vessel-marker-icon',
                 html: iconHtml,
-                iconSize: isSailing ? [48, 38] : [24, 24],
-                iconAnchor: isSailing ? [24, 19] : [12, 12],
+                iconSize: isSailing ? [30, 30] : [24, 24],
+                iconAnchor: isSailing ? [15, 15] : [12, 12],
             });
 
             const vesselMarker = L.marker([lat, lng], {
@@ -731,7 +743,7 @@
                 delayInfo,
                 {
                     direction: 'top',
-                    offset: isSailing ? [0, -20] : [0, -14],
+                    offset: isSailing ? [0, -16] : [0, -14],
                     className: 'vesstrack-tooltip',
                 }
             );
