@@ -50,37 +50,9 @@
 </header>
 
 <main class="tv-main">
-    <!-- KPI Strip -->
-    <section class="tv-kpis" aria-label="KPI Monitoring Vessel">
-        <div class="tv-kpi">
-            <div class="tv-kpi-label">Active Shipments</div>
-            <div class="tv-kpi-val cyan" id="kpiActive">{{ $payload['kpis']['active_vessels'] }}</div>
-        </div>
-        <div class="tv-kpi">
-            <div class="tv-kpi-label">On Schedule</div>
-            <div class="tv-kpi-val emerald" id="kpiOnSchedule">{{ $payload['kpis']['on_schedule'] }}</div>
-        </div>
-        <div class="tv-kpi">
-            <div class="tv-kpi-label">Delayed</div>
-            <div class="tv-kpi-val red" id="kpiDelayed">{{ $payload['kpis']['delayed'] }}</div>
-        </div>
-        <div class="tv-kpi">
-            <div class="tv-kpi-label">Sailing / Transit</div>
-            <div class="tv-kpi-val cyan" id="kpiSailing">{{ $payload['kpis']['sailing'] }}</div>
-        </div>
-        <div class="tv-kpi">
-            <div class="tv-kpi-label">At POD / Clearance</div>
-            <div class="tv-kpi-val emerald" id="kpiPort">{{ $payload['kpis']['arrived_port'] }}</div>
-        </div>
-        <div class="tv-kpi">
-            <div class="tv-kpi-label">Free Storage Urgent</div>
-            <div class="tv-kpi-val amber" id="kpiFreeStorage">{{ $payload['kpis']['free_storage_urgent'] }}</div>
-        </div>
-    </section>
-
-    <!-- Maritime Route Map + Focused Vessel Inspector -->
+    <!-- Expanded Maritime Route Map (Left) + Compact KPI Strip & Vessel Inspector (Right) -->
     <section class="tv-map-section">
-        <div class="tv-panel">
+        <div class="tv-panel tv-map-panel">
             <div class="tv-panel-head">
                 <h2 class="tv-panel-title">Peta Jalur Pelayaran Asia – Indonesia (Live Progress)</h2>
                 <div class="tv-legend">
@@ -96,13 +68,43 @@
             </div>
         </div>
 
-        <div class="tv-panel">
-            <div class="tv-panel-head">
-                <h2 class="tv-panel-title">Inspeksi Vessel Terpilih</h2>
-                <a id="focusDetailLink" href="#" class="tv-btn" style="padding:4px 10px; font-size:11.5px;">Buka Detail →</a>
-            </div>
-            <div class="focus-body" id="focusInspector">
-                <div style="color:var(--tv-ink-sub);">Klik kapal pada peta atau baris pada tabel untuk melihat detail rute dan manifest part.</div>
+        <div class="tv-side-stack">
+            <!-- Compact KPI Strip aligned to Inspector width -->
+            <section class="tv-kpis" aria-label="KPI Monitoring Vessel">
+                <div class="tv-kpi">
+                    <div class="tv-kpi-label">Active Shipments</div>
+                    <div class="tv-kpi-val cyan" id="kpiActive">{{ $payload['kpis']['active_vessels'] }}</div>
+                </div>
+                <div class="tv-kpi">
+                    <div class="tv-kpi-label">On Schedule</div>
+                    <div class="tv-kpi-val emerald" id="kpiOnSchedule">{{ $payload['kpis']['on_schedule'] }}</div>
+                </div>
+                <div class="tv-kpi">
+                    <div class="tv-kpi-label">Delayed</div>
+                    <div class="tv-kpi-val red" id="kpiDelayed">{{ $payload['kpis']['delayed'] }}</div>
+                </div>
+                <div class="tv-kpi">
+                    <div class="tv-kpi-label">Sailing / Transit</div>
+                    <div class="tv-kpi-val cyan" id="kpiSailing">{{ $payload['kpis']['sailing'] }}</div>
+                </div>
+                <div class="tv-kpi">
+                    <div class="tv-kpi-label">At POD / Clearance</div>
+                    <div class="tv-kpi-val emerald" id="kpiPort">{{ $payload['kpis']['arrived_port'] }}</div>
+                </div>
+                <div class="tv-kpi">
+                    <div class="tv-kpi-label">Free Storage Urgent</div>
+                    <div class="tv-kpi-val amber" id="kpiFreeStorage">{{ $payload['kpis']['free_storage_urgent'] }}</div>
+                </div>
+            </section>
+
+            <div class="tv-panel tv-focus-panel">
+                <div class="tv-panel-head">
+                    <h2 class="tv-panel-title">Inspeksi Vessel Terpilih</h2>
+                    <a id="focusDetailLink" href="#" class="tv-btn" style="padding:4px 10px; font-size:11.5px;">Buka Detail →</a>
+                </div>
+                <div class="focus-body" id="focusInspector">
+                    <div style="color:var(--tv-ink-sub);">Klik kapal pada peta atau baris pada tabel untuk melihat detail rute dan manifest part.</div>
+                </div>
             </div>
         </div>
     </section>
@@ -377,15 +379,16 @@
 
     function fitAsiaIndonesiaView(animate = true) {
         if (!map) return;
+        map.invalidateSize({ animate: false });
         const pts = state.ports
             .filter(p => p.lat != null && p.lng != null)
             .map(p => [p.lat, p.lng]);
 
         if (pts.length >= 2) {
             const bounds = L.latLngBounds(pts);
-            const fittedZoom = map.getBoundsZoom(bounds, false, L.point(24, 24));
-            // Keep zoom >= 3.75 so Leaflet loads Esri zoom-4 tiles with clean country labels (no Africa/Middle East clutter)
-            const targetZoom = Math.min(4.5, Math.max(3.75, fittedZoom));
+            const fittedZoom = map.getBoundsZoom(bounds, false, L.point(28, 30));
+            // Keep zoom >= 3.5 so Leaflet loads Esri zoom-4 tiles with clean country labels while fitting Japan to Indonesia
+            const targetZoom = Math.min(4.25, Math.max(3.5, fittedZoom));
             const nw = map.project(bounds.getNorthWest(), targetZoom);
             const se = map.project(bounds.getSouthEast(), targetZoom);
             const center = map.unproject(nw.add(se).divideBy(2), targetZoom);
@@ -454,6 +457,10 @@
             },
         });
         map.addControl(new ResetViewControl());
+
+        if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(() => map?.invalidateSize({ animate: false })).observe(container);
+        }
 
         routesLayer = L.layerGroup().addTo(map);
         portsLayer = L.layerGroup().addTo(map);

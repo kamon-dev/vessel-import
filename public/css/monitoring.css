@@ -139,33 +139,37 @@ html, body {
   gap: 18px;
 }
 
-/* KPI Strip */
+/* Compact KPI Strip (inside side stack aligned to Vessel Inspector width) */
 .tv-kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .tv-kpi {
   background: var(--tv-surface);
   border: 1px solid var(--tv-border);
-  border-radius: 12px;
-  padding: 14px 16px;
+  border-radius: 10px;
+  padding: 9px 11px;
+  min-width: 0;
 }
 
 .tv-kpi-label {
-  font-size: 11px;
+  font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   color: var(--tv-ink-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tv-kpi-val {
-  font-size: 28px;
+  font-size: 21px;
   font-weight: 800;
   font-family: var(--font-mono);
-  margin-top: 4px;
+  margin-top: 3px;
   line-height: 1.1;
 }
 
@@ -174,11 +178,27 @@ html, body {
 .tv-kpi-val.amber { color: var(--tv-amber); }
 .tv-kpi-val.red { color: var(--tv-red); }
 
-/* Map + Focus Panel */
+/* Expanded Map + Stacked KPI & Focus Panel */
 .tv-map-section {
   display: grid;
-  grid-template-columns: minmax(0, 1.75fr) minmax(310px, 1fr);
+  grid-template-columns: minmax(0, 1.8fr) minmax(360px, 1fr);
   gap: 16px;
+  align-items: stretch;
+}
+
+.tv-side-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tv-focus-panel {
+  flex: 1;
+}
+
+.tv-map-panel {
+  min-height: 550px;
 }
 
 .tv-panel {
@@ -228,14 +248,14 @@ html, body {
   position: relative;
   background: #212227;
   flex: 1;
-  min-height: 480px;
+  min-height: 500px;
   display: flex;
 }
 
 .map-leaflet {
   width: 100%;
   height: 100%;
-  min-height: 480px;
+  min-height: 500px;
   background: #212227;
   font-family: var(--font-sans);
   z-index: 1;
@@ -599,6 +619,8 @@ html, body {
 @media (max-width: 1180px) {
   .tv-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tv-map-section { grid-template-columns: 1fr; }
+  .tv-map-panel { min-height: 440px; }
+  .map-canvas, .map-leaflet { min-height: 400px; }
 }
 
 @media (max-width: 680px) {
