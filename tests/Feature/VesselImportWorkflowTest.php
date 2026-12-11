@@ -4,8 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Part;
 use App\Models\Port;
+use App\Models\RouteTemplate;
 use App\Models\Shipment;
 use App\Models\ShipmentAlert;
+use App\Models\ShipmentContainer;
+use App\Models\ShipmentLeg;
+use App\Models\ShipmentLog;
+use App\Models\ShipmentPart;
 use App\Models\Vessel;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -22,12 +27,61 @@ class VesselImportWorkflowTest extends TestCase
         $this->seed(DatabaseSeeder::class);
     }
 
+    public function test_initial_seeder_populates_master_data_without_dummy_shipments(): void
+    {
+        $this->assertGreaterThan(0, Port::count());
+        $this->assertGreaterThan(0, Vessel::count());
+        $this->assertGreaterThan(0, RouteTemplate::count());
+        $this->assertGreaterThan(0, Part::count());
+
+        $this->assertSame(0, Shipment::count());
+        $this->assertSame(0, ShipmentContainer::count());
+        $this->assertSame(0, ShipmentLeg::count());
+        $this->assertSame(0, ShipmentPart::count());
+        $this->assertSame(0, ShipmentLog::count());
+        $this->assertSame(0, ShipmentAlert::count());
+
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Vessel Import Control Center')
+            ->assertSee('Belum ada shipment aktif');
+        $this->get(route('shipments.index'))
+            ->assertOk()
+            ->assertSee('Tidak ada data shipment yang cocok');
+        $this->get(route('alerts.index'))->assertOk()->assertSee('Pusat Notifikasi');
+        $this->get(route('logs.index'))->assertOk()->assertSee('Log Histori Perjalanan');
+        $this->getJson(route('api.monitoring.feed'))
+            ->assertOk()
+            ->assertJsonPath('kpis.active_vessels', 0)
+            ->assertJsonCount(0, 'shipments')
+            ->assertJsonCount(0, 'alerts');
+    }
+
     public function test_all_primary_pages_render_successfully(): void
     {
-        $draft = Shipment::where('status', Shipment::STATUS_DRAFT)->firstOrFail();
+        $origin = Port::where('code', 'JPNGO')->firstOrFail();
+        $dest = Port::where('code', 'IDSUB')->firstOrFail();
+        $vessel = Vessel::firstOrFail();
+
+        $draft = Shipment::create([
+            'shipment_code' => Shipment::generateCode(),
+            'vessel_id' => $vessel->id,
+            'vessel_name' => $vessel->name,
+            'vessel_imo' => $vessel->imo_number,
+            'voyage_number' => 'V.TEST00',
+            'carrier' => $vessel->carrier,
+            'container_type' => '40HC',
+            'container_count' => 1,
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'route_summary' => 'JPNGO → IDSUB',
+            'etd_origin' => now()->addDays(5),
+            'eta_destination' => now()->addDays(15),
+            'status' => Shipment::STATUS_DRAFT,
+        ]);
 
         $this->get(route('dashboard'))->assertOk()->assertSee('Vessel Import Control Center');
-        $this->get(route('shipments.index'))->assertOk()->assertSee('SHP-2026-0001');
+        $this->get(route('shipments.index'))->assertOk()->assertSee($draft->shipment_code);
         $this->get(route('shipments.create'))->assertOk()->assertSee('Draft Booking Shipment');
         $this->get(route('shipments.confirm-booking.form', $draft))->assertOk()->assertSee('Auto-Tentukan Rute');
         $this->get(route('shipments.show', $draft))->assertOk()->assertSee($draft->shipment_code);
@@ -527,13 +581,34 @@ class VesselImportWorkflowTest extends TestCase
             ]);
 
         // 3. Batch sync updates other active vessels in 1 call and ignores suspected_glitch
+        $oneApusVessel = Vessel::where('imo_number', 'IMO9806079')->firstOrFail();
+        $jpyok = Port::where('code', 'JPYOK')->firstOrFail();
+        $idtpp = Port::where('code', 'IDTPP')->firstOrFail();
+
+        $oneApus = Shipment::create([
+            'shipment_code' => 'SHP-2026-9806',
+            'vessel_id' => $oneApusVessel->id,
+            'vessel_name' => 'MV ONE Apus',
+            'vessel_imo' => 'IMO9806079',
+            'voyage_number' => 'V.2612S',
+            'carrier' => $oneApusVessel->carrier,
+            'container_type' => '40HC',
+            'container_count' => 2,
+            'origin_port_id' => $jpyok->id,
+            'destination_port_id' => $idtpp->id,
+            'route_summary' => 'JPYOK → IDTPP',
+            'etd_origin' => now()->subDays(5),
+            'eta_destination' => now()->addDays(4),
+            'status' => Shipment::STATUS_IN_TRANSIT,
+        ]);
+
         $this->postJson(route('monitoring.sync-ais'))
             ->assertOk()
             ->assertJsonPath('ok', true)
             ->assertJsonPath('api_calls', 1)
             ->assertJsonPath('remaining_quota', '148');
 
-        $oneApus = Shipment::where('shipment_code', 'SHP-2026-0001')->firstOrFail();
+        $oneApus->refresh();
         $this->assertEquals(1.3125, $oneApus->ais_lat);
         $this->assertEquals(104.221, $oneApus->ais_lng);
 
@@ -588,5 +663,107 @@ class VesselImportWorkflowTest extends TestCase
         $this->assertNotNull($anchoredPayload);
         $this->assertLessThanOrEqual(5, $anchoredPayload['progress']);
         $this->assertGreaterThanOrEqual(75, $anchoredPayload['schedule_progress']);
+    }
+
+    public function test_monitoring_map_port_visibility_rules_by_shipment_status(): void
+    {
+        $jpyok = Port::where('code', 'JPYOK')->firstOrFail();
+        $krpus = Port::where('code', 'KRPUS')->firstOrFail();
+        $mypkg = Port::where('code', 'MYPKG')->firstOrFail();
+        $cnszx = Port::where('code', 'CNSZX')->firstOrFail();
+        $idtpp = Port::where('code', 'IDTPP')->firstOrFail();
+        $idsub = Port::where('code', 'IDSUB')->firstOrFail();
+
+        // 0. Empty state: 0 shipments -> 0 port markers to render
+        $this->getJson(route('api.monitoring.feed'))
+            ->assertOk()
+            ->assertJsonCount(0, 'shipments');
+
+        // 1. Pre-departure (draft): origin port only (JPYOK)
+        Shipment::create([
+            'shipment_code' => 'SHP-MAP-DRAFT',
+            'vessel_name' => 'MV Pre Departure',
+            'origin_port_id' => $jpyok->id,
+            'destination_port_id' => $idtpp->id,
+            'etd_origin' => now()->addDays(4),
+            'eta_destination' => now()->addDays(14),
+            'status' => Shipment::STATUS_DRAFT,
+        ]);
+
+        // 2. Sailing (in_transit): neither origin nor destination port dot shown
+        Shipment::create([
+            'shipment_code' => 'SHP-MAP-SAIL',
+            'vessel_name' => 'MV Sailing Now',
+            'origin_port_id' => $cnszx->id,
+            'destination_port_id' => $idsub->id,
+            'etd_origin' => now()->subDays(3),
+            'atd_origin' => now()->subDays(3),
+            'eta_destination' => now()->addDays(4),
+            'status' => Shipment::STATUS_IN_TRANSIT,
+        ]);
+
+        // 3. Transshipment (KRPUS -> MYPKG -> IDTPP): transit hub port only (MYPKG)
+        $transit = Shipment::create([
+            'shipment_code' => 'SHP-MAP-TRANSIT',
+            'vessel_name' => 'MV Transit Hub',
+            'origin_port_id' => $krpus->id,
+            'destination_port_id' => $idtpp->id,
+            'route_summary' => 'KRPUS → MYPKG → IDTPP',
+            'etd_origin' => now()->subDays(8),
+            'atd_origin' => now()->subDays(8),
+            'eta_destination' => now()->addDays(3),
+            'status' => Shipment::STATUS_TRANSSHIPMENT,
+        ]);
+        ShipmentLeg::create([
+            'shipment_id' => $transit->id,
+            'sequence' => 1,
+            'from_port_id' => $krpus->id,
+            'to_port_id' => $mypkg->id,
+            'leg_type' => 'main',
+            'etd' => now()->subDays(8),
+            'atd' => now()->subDays(8),
+            'eta' => now()->subDay(),
+            'ata' => now()->subDay(),
+            'status' => 'arrived',
+        ]);
+        ShipmentLeg::create([
+            'shipment_id' => $transit->id,
+            'sequence' => 2,
+            'from_port_id' => $mypkg->id,
+            'to_port_id' => $idtpp->id,
+            'leg_type' => 'feeder',
+            'etd' => now()->addDay(),
+            'eta' => now()->addDays(3),
+            'status' => 'scheduled',
+        ]);
+
+        // 4. Arrived POD: destination port only (IDTPP)
+        Shipment::create([
+            'shipment_code' => 'SHP-MAP-ARRIVED',
+            'vessel_name' => 'MV Arrived POD',
+            'origin_port_id' => $cnszx->id,
+            'destination_port_id' => $idtpp->id,
+            'etd_origin' => now()->subDays(10),
+            'atd_origin' => now()->subDays(10),
+            'eta_destination' => now()->subDay(),
+            'ata_destination' => now()->subDay(),
+            'status' => Shipment::STATUS_ARRIVED_POD,
+        ]);
+
+        $feed = $this->getJson(route('api.monitoring.feed'))->assertOk();
+        $byCode = collect($feed->json('shipments'))->keyBy('shipment_code');
+
+        $this->assertSame('JPYOK', $byCode['SHP-MAP-DRAFT']['map_port_code']);
+        $this->assertSame('origin', $byCode['SHP-MAP-DRAFT']['map_port_role']);
+
+        $this->assertNull($byCode['SHP-MAP-SAIL']['map_port_code']);
+        $this->assertNull($byCode['SHP-MAP-SAIL']['map_port_role']);
+
+        $this->assertSame('MYPKG', $byCode['SHP-MAP-TRANSIT']['transit_port_code']);
+        $this->assertSame('MYPKG', $byCode['SHP-MAP-TRANSIT']['map_port_code']);
+        $this->assertSame('transit', $byCode['SHP-MAP-TRANSIT']['map_port_role']);
+
+        $this->assertSame('IDTPP', $byCode['SHP-MAP-ARRIVED']['map_port_code']);
+        $this->assertSame('destination', $byCode['SHP-MAP-ARRIVED']['map_port_role']);
     }
 }

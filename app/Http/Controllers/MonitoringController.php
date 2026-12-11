@@ -181,6 +181,37 @@ class MonitoringController extends Controller
                 }
             }
 
+            $transitPortCode = null;
+            if ($s->legs->count() >= 2) {
+                $intermediateLegs = $s->legs->slice(0, $s->legs->count() - 1);
+                $arrivedHubLeg = $intermediateLegs
+                    ->filter(static fn ($leg): bool => $leg->status === 'arrived' || $leg->ata !== null)
+                    ->last();
+
+                $transitPortCode = $arrivedHubLeg?->toPort?->code
+                    ?? $intermediateLegs->first()?->toPort?->code;
+            } elseif (count($waypoints) >= 3) {
+                $transitPortCode = $waypoints[1]['code'] ?? null;
+            }
+
+            [$mapPortCode, $mapPortRole] = match ($s->status) {
+                Shipment::STATUS_DRAFT,
+                Shipment::STATUS_BOOKING_CONFIRMED,
+                Shipment::STATUS_PART_CONFIRMED => [$s->originPort?->code ?? ($waypoints[0]['code'] ?? null), 'origin'],
+                Shipment::STATUS_TRANSSHIPMENT => $transitPortCode !== null
+                    ? [$transitPortCode, 'transit']
+                    : [$s->destinationPort?->code ?? ($waypoints[count($waypoints) - 1]['code'] ?? null), 'destination'],
+                Shipment::STATUS_ARRIVED_POD,
+                Shipment::STATUS_CUSTOMS_CLEARANCE,
+                Shipment::STATUS_WAREHOUSE_DELIVERY,
+                Shipment::STATUS_COMPLETED => [$s->destinationPort?->code ?? ($waypoints[count($waypoints) - 1]['code'] ?? null), 'destination'],
+                default => [null, null],
+            };
+
+            if ($mapPortCode === null) {
+                $mapPortRole = null;
+            }
+
             return [
                 'id' => $s->id,
                 'shipment_code' => $s->shipment_code,
@@ -207,6 +238,9 @@ class MonitoringController extends Controller
                 'origin_name' => $s->originPort?->name,
                 'destination_code' => $s->destinationPort?->code,
                 'destination_name' => $s->destinationPort?->name,
+                'transit_port_code' => $transitPortCode,
+                'map_port_code' => $mapPortCode,
+                'map_port_role' => $mapPortRole,
                 'route_chain' => $s->route_chain,
                 'status' => $s->status,
                 'status_label' => $s->status_label,

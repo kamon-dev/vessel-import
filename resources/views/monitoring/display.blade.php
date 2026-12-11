@@ -65,8 +65,9 @@
             <div class="tv-panel-head">
                 <h2 class="tv-panel-title">Peta Jalur Pelayaran Asia – Indonesia <span id="mapAisSummary" class="mono" style="font-size:11px; color:#6ee7b7; font-weight:700; margin-left:6px;"></span></h2>
                 <div class="tv-legend">
-                    <span><i class="legend-dot" style="background:#4f6ef7; border:1.5px solid #fff;"></i>Port Origin / Hub</span>
-                    <span><i class="legend-dot" style="background:#10b981; border:1.5px solid #fff;"></i>POD Indonesia</span>
+                    <span><i class="legend-dot" style="background:#4f6ef7; border:1.5px solid #fff;"></i>Port Awal</span>
+                    <span><i class="legend-dot" style="background:#f59e0b; border:1.5px solid #fff;"></i>Port Transit</span>
+                    <span><i class="legend-dot" style="background:#10b981; border:1.5px solid #fff;"></i>Port Tujuan</span>
                     <span>
                         <i class="legend-ship" style="color:#22d3ee;" aria-hidden="true">
                             <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" style="transform:rotate(32deg);">
@@ -74,7 +75,6 @@
                             </svg>
                         </i>Sailing
                     </span>
-                    <span><i class="legend-dot" style="background:#f59e0b;"></i>Transshipment</span>
                     <span><i class="legend-dot" style="background:#ef4444;"></i>Delayed</span>
                 </div>
             </div>
@@ -614,20 +614,74 @@
         return { point: targetPt, completed, remaining, bearingDeg, progressPct };
     }
 
+    const PRE_DEPARTURE_STATUSES = ['draft', 'booking_confirmed', 'part_confirmed'];
+    const SAILING_STATUSES = ['departed', 'in_transit'];
+    const ARRIVED_POD_STATUSES = ['arrived_pod', 'customs_clearance', 'warehouse_delivery', 'completed'];
+
+    function resolveVisiblePortForShipment(item) {
+        // Saat sedang berlayar atau dibatalkan: titik port awal & tujuan tidak ditampilkan
+        if (!item || SAILING_STATUSES.includes(item.status) || item.status === 'cancelled') {
+            return null;
+        }
+
+        const waypoints = Array.isArray(item.waypoints) ? item.waypoints : [];
+
+        if (item.map_port_code && item.map_port_role) {
+            const matchedWp = waypoints.find(w => w.code === item.map_port_code) || null;
+            return { code: item.map_port_code, role: item.map_port_role, fallbackWaypoint: matchedWp };
+        }
+
+        // Mau berangkat: hanya tampilkan titik port awal (POL)
+        if (PRE_DEPARTURE_STATUSES.includes(item.status)) {
+            const code = item.origin_code || waypoints[0]?.code || null;
+            return code ? { code, role: 'origin', fallbackWaypoint: waypoints[0] || null } : null;
+        }
+
+        // Sudah sampai di port transit: hanya tampilkan titik port transit
+        if (item.status === 'transshipment') {
+            const transitWp = waypoints.find(w => w.code === item.transit_port_code)
+                || (waypoints.length >= 3 ? waypoints[1] : null);
+            const code = item.transit_port_code || transitWp?.code || item.destination_code || null;
+            return code
+                ? { code, role: transitWp ? 'transit' : 'destination', fallbackWaypoint: transitWp || waypoints[waypoints.length - 1] || null }
+                : null;
+        }
+
+        // Sudah sampai di port tujuan (POD): hanya tampilkan titik port tujuan
+        if (ARRIVED_POD_STATUSES.includes(item.status)) {
+            const lastWp = waypoints.length ? waypoints[waypoints.length - 1] : null;
+            const code = item.destination_code || lastWp?.code || null;
+            return code ? { code, role: 'destination', fallbackWaypoint: lastWp } : null;
+        }
+
+        return null;
+    }
+
     function computeShipmentTrackData(item) {
         const track = buildMaritimeTrack(item.waypoints);
         const hasAis = Boolean(item.ais && item.ais.lat != null && item.ais.lng != null);
-        const isPreDeparture = ['draft', 'booking_confirmed', 'part_confirmed', 'cancelled'].includes(item.status);
-        const isArrived = ['arrived_pod', 'customs_clearance', 'warehouse_delivery', 'completed'].includes(item.status);
+        const isPreDeparture = PRE_DEPARTURE_STATUSES.includes(item.status) || item.status === 'cancelled';
+        const isArrived = ARRIVED_POD_STATUSES.includes(item.status);
+        const isTransshipment = item.status === 'transshipment';
 
         if (isPreDeparture) {
             const slice = sliceTrackAtProgress(track, 0);
-            return { track, slice, effectiveProgress: 0, progressSource: hasAis ? 'ais' : 'schedule' };
+            return { track, slice, effectiveProgress: 0, progressSource: 'schedule' };
         }
 
         if (isArrived) {
             const slice = sliceTrackAtProgress(track, 100);
-            return { track, slice, effectiveProgress: 100, progressSource: hasAis ? 'ais' : 'schedule' };
+            return { track, slice, effectiveProgress: 100, progressSource: 'schedule' };
+        }
+
+        if (isTransshipment) {
+            const waypoints = Array.isArray(item.waypoints) ? item.waypoints : [];
+            const transitWp = waypoints.find(w => w.code === item.transit_port_code)
+                || (waypoints.length >= 3 ? waypoints[1] : null);
+            if (transitWp && transitWp.lat != null && transitWp.lng != null && track.length >= 2) {
+                const slice = projectPointOntoTrack(track, [Number(transitWp.lat), Number(transitWp.lng)]);
+                return { track, slice, effectiveProgress: slice.progressPct, progressSource: 'schedule' };
+            }
         }
 
         if (hasAis && track.length >= 2) {
@@ -753,9 +807,6 @@
             selectedShipmentId = state.shipments[0].id;
         }
 
-        const selectedItem = state.shipments.find(s => s.id === selectedShipmentId) || null;
-        const selectedPortCodes = new Set((selectedItem?.waypoints || []).map(w => w.code));
-
         // 1. Precompute sea-lane tracks & AIS-projected (or schedule-based) slices for all active shipments
         tracksById.clear();
         state.shipments.forEach(item => {
@@ -819,18 +870,47 @@
             }
         });
 
-        // 3. Draw port markers (clean blue/emerald white-bordered circles matching Esri Dark Canvas style)
-        state.ports.forEach(port => {
-            if (port.lat == null || port.lng == null) return;
-            const isDest = port.port_type === 'destination';
-            const isHub = port.port_type === 'hub';
-            const isOnSelectedRoute = selectedPortCodes.has(port.code);
+        // 3. Draw port markers ONLY when active shipments require them:
+        //    - 0 shipments -> 0 port dots
+        //    - Pre-departure (draft/booked/part_confirmed) -> origin port dot only
+        //    - Sailing (departed/in_transit) -> no origin/destination/transit port dots
+        //    - Transshipment -> active transit hub port dot only
+        //    - Arrived POD / Customs / Warehouse Delivery -> destination port dot only
+        const portsByCode = new Map(state.ports.map(p => [p.code, p]));
+        const visiblePortsMap = new Map();
 
-            const fillColor = isDest ? '#10b981' : '#4f6ef7';
-            const radius = isDest ? 6.5 : (isHub ? 6 : 5.5);
+        state.shipments.forEach(item => {
+            const visiblePort = resolveVisiblePortForShipment(item);
+            if (!visiblePort || !visiblePort.code) return;
 
-            const marker = L.circleMarker([port.lat, port.lng], {
-                radius: isOnSelectedRoute ? radius + 1 : radius,
+            const existing = visiblePortsMap.get(visiblePort.code);
+            const isSel = item.id === selectedShipmentId;
+            if (!existing) {
+                visiblePortsMap.set(visiblePort.code, {
+                    code: visiblePort.code,
+                    role: visiblePort.role,
+                    fallbackWaypoint: visiblePort.fallbackWaypoint,
+                    isSelected: isSel,
+                });
+            } else if (isSel) {
+                existing.isSelected = true;
+                existing.role = visiblePort.role;
+            }
+        });
+
+        visiblePortsMap.forEach(entry => {
+            const portMeta = portsByCode.get(entry.code) || entry.fallbackWaypoint;
+            if (!portMeta || portMeta.lat == null || portMeta.lng == null) return;
+
+            const isDest = entry.role === 'destination';
+            const isTransit = entry.role === 'transit';
+            const fillColor = isDest ? '#10b981' : (isTransit ? '#f59e0b' : '#4f6ef7');
+            const codeColor = isDest ? '#6ee7b7' : (isTransit ? '#fcd34d' : '#93c5fd');
+            const roleLabel = isDest ? 'Port Tujuan (POD)' : (isTransit ? 'Port Transit' : 'Port Awal (POL)');
+            const baseRadius = isDest ? 7 : 6.5;
+
+            const marker = L.circleMarker([portMeta.lat, portMeta.lng], {
+                radius: entry.isSelected ? baseRadius + 1.5 : baseRadius,
                 fillColor,
                 fillOpacity: 1,
                 color: '#ffffff',
@@ -839,9 +919,9 @@
             });
 
             marker.bindTooltip(
-                `<div class="mono" style="font-weight:800; color:${isDest ? '#6ee7b7' : '#93c5fd'};">${escHtml(port.code)}</div>` +
-                `<div style="font-weight:700; color:#fff;">${escHtml(port.name)}</div>` +
-                `<div style="color:#94a3b8; font-size:10.5px;">${escHtml(port.country)} · ${portTypeLabel(port.port_type)}</div>`,
+                `<div class="mono" style="font-weight:800; color:${codeColor};">${escHtml(portMeta.code)}</div>` +
+                `<div style="font-weight:700; color:#fff;">${escHtml(portMeta.name || portMeta.code)}</div>` +
+                `<div style="color:#94a3b8; font-size:10.5px;">${escHtml(portMeta.country || '')}${portMeta.country ? ' · ' : ''}${roleLabel}</div>`,
                 {
                     direction: 'top',
                     offset: [0, -8],
@@ -851,19 +931,20 @@
 
             marker.addTo(portsLayer);
 
-            // Show subtle compact code badge only for ports along the focused vessel's route
-            if (isOnSelectedRoute) {
-                const labelMarker = L.circleMarker([port.lat, port.lng], {
+            // Show compact port code badge only for the focused shipment's active port
+            if (entry.isSelected) {
+                const labelMarker = L.circleMarker([portMeta.lat, portMeta.lng], {
                     radius: 0,
                     opacity: 0,
                     fillOpacity: 0,
                     interactive: false,
                 });
-                labelMarker.bindTooltip(escHtml(port.code), {
+                const labelClass = isDest ? 'dest' : (isTransit ? 'transit' : '');
+                labelMarker.bindTooltip(escHtml(portMeta.code), {
                     permanent: true,
                     direction: isDest ? 'bottom' : 'right',
-                    offset: isDest ? [0, 9] : [9, 0],
-                    className: `port-code-label ${isDest ? 'dest' : ''}`,
+                    offset: isDest ? [0, 10] : [10, 0],
+                    className: `port-code-label ${labelClass}`.trim(),
                 });
                 labelMarker.addTo(portsLayer);
             }
@@ -881,10 +962,10 @@
 
             const hasAis = Boolean(item.ais && item.ais.lat != null && item.ais.lng != null);
             const aisSog = hasAis && item.ais.sog != null ? Number(item.ais.sog) : null;
-            const isSailing = ['departed', 'in_transit', 'transshipment'].includes(item.status)
-                || (aisSog !== null && aisSog > 0.5);
+            const isSailing = SAILING_STATUSES.includes(item.status);
+            const useAisCoords = hasAis && isSailing;
 
-            let [lat, lng] = hasAis
+            let [lat, lng] = useAisCoords
                 ? [Number(item.ais.lat), Number(item.ais.lng)]
                 : data.slice.point;
             let ptPx = map.latLngToContainerPoint([lat, lng]);
@@ -924,7 +1005,7 @@
             const color = toneColor(item);
             const isSel = item.id === selectedShipmentId;
             const showPulse = isSel || item.is_delayed;
-            const aisBearing = hasAis ? (item.ais.cog ?? item.ais.heading) : null;
+            const aisBearing = useAisCoords ? (item.ais.cog ?? item.ais.heading) : null;
             const bearingDeg = Number((aisBearing != null ? aisBearing : (data.slice.bearingDeg ?? 0)).toFixed(1));
             const arrowGlow = isSel
                 ? `drop-shadow(0 0 7px ${color}) drop-shadow(0 2px 5px rgba(0,0,0,0.85))`
@@ -961,7 +1042,7 @@
                 <div class="vessel-beacon ${isSailing ? 'sailing' : ''} ${isSel ? 'selected' : ''}">
                     ${showPulse ? `<span class="vessel-pulse" style="background:${color};"></span>` : ''}
                     ${markerInner}
-                    ${isSel ? `<span class="vessel-tag ${tagPosClass}" style="color:${color};">${escHtml(item.shipment_code)}${hasAis ? ' · AIS' : ''}</span>` : ''}
+                    ${isSel ? `<span class="vessel-tag ${tagPosClass}" style="color:${color};">${escHtml(item.shipment_code)}${useAisCoords ? ' · AIS' : ''}</span>` : ''}
                 </div>
             `;
 
@@ -977,9 +1058,9 @@
                 zIndexOffset: isSel ? 1000 : (isSailing ? 700 : (item.is_delayed ? 500 : 100)),
             });
 
-            const aisTooltipLine = hasAis
+            const aisTooltipLine = useAisCoords
                 ? `<div class="mono" style="color:#6ee7b7; font-size:10px; font-weight:700; margin-top:2px;">● LIVE AIS · ${Number(item.ais.lat).toFixed(4)}°, ${Number(item.ais.lng).toFixed(4)}°${aisSog !== null ? ` · ${aisSog.toFixed(1)} kn` : ''}${aisBearing != null ? ` · ${bearingDeg}°` : ''}</div>`
-                : `<div style="color:#94a3b8; font-size:10px; margin-top:2px;">Estimasi Jadwal (belum sync AIS)</div>`;
+                : (isSailing ? `<div style="color:#94a3b8; font-size:10px; margin-top:2px;">Estimasi Jadwal (belum sync AIS)</div>` : '');
 
             const delayInfo = item.is_delayed
                 ? `<div style="color:#fca5a5; font-weight:700; margin-top:2px;">⚠ DELAY +${item.delay_days} HARI</div>`

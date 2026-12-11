@@ -34,6 +34,8 @@ php artisan migrate --seed
 php artisan serve
 ```
 
+> Catatan: `php artisan migrate --seed` hanya mengisi **Master Data** (Port, Vessel, Route Template, dan Part Number). Seluruh tabel operasional shipment dimulai dalam kondisi **kosong (0 data dummy)** agar siap untuk produksi/deploy.
+
 Buka di browser:
 - **Dashboard & Operasional**: `http://localhost:8000`
 - **Display Monitoring Vessel (TV Mode)**: `http://localhost:8000/monitoring`
