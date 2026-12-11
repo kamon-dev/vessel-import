@@ -177,67 +177,205 @@
     let vesselsLayer = null;
     let hasInitialFit = false;
     let vesselPositionsById = new Map();
+    let tracksById = new Map();
 
-    // Realistic Asia -> Indonesia maritime sea-lane intermediate waypoints (lat, lng)
-    // Ensures vessel tracks follow real straits & open seas instead of cutting across land.
-    const SEA_LANE_CORRIDORS = {
-        'JPYOK->SGSIN': [
-            [34.2, 139.8], [31.5, 134.0], [21.2, 121.2], [16.0, 115.5],
-            [9.5, 110.2], [3.2, 105.5], [1.35, 104.35],
-        ],
-        'JPNGO->SGSIN': [
-            [34.1, 137.2], [31.5, 133.5], [21.2, 121.2], [16.0, 115.5],
-            [9.5, 110.2], [3.2, 105.5], [1.35, 104.35],
-        ],
-        'JPNGO->IDSUB': [
-            [34.1, 137.2], [31.0, 133.0], [21.2, 121.2], [14.5, 115.5],
-            [6.5, 111.0], [2.2, 107.8], [-0.5, 108.0], [-2.8, 109.0],
-            [-5.8, 111.8], [-6.8, 112.75],
-        ],
-        'JPYOK->IDTPP': [
-            [34.2, 139.8], [31.5, 134.0], [21.2, 121.2], [14.5, 115.0],
-            [6.5, 109.5], [0.8, 106.8], [-2.6, 107.0], [-5.2, 106.9],
-        ],
-        'CNSHA->SGSIN': [
-            [30.2, 122.9], [26.5, 121.2], [23.5, 119.0], [20.0, 115.5],
-            [13.5, 111.5], [8.0, 108.5], [3.2, 105.5], [1.35, 104.35],
-        ],
-        'CNNGB->IDTPP': [
-            [29.5, 122.7], [26.5, 121.2], [23.5, 119.0], [19.5, 115.2],
-            [12.5, 111.2], [5.5, 108.2], [0.8, 106.8], [-2.6, 107.0], [-5.2, 106.9],
-        ],
-        'CNSZX->IDTPP': [
-            [21.8, 114.6], [16.0, 112.5], [10.0, 109.8], [4.5, 107.5],
-            [0.8, 106.8], [-2.6, 107.0], [-5.2, 106.9],
-        ],
-        'TWKHH->IDTPP': [
-            [21.2, 119.0], [15.5, 114.5], [9.5, 110.5], [4.5, 108.0],
-            [0.8, 107.0], [-2.6, 107.0], [-5.2, 106.9],
-        ],
-        'KRPUS->MYPKG': [
-            [33.5, 128.0], [29.5, 124.2], [26.0, 121.0], [23.5, 119.0],
-            [19.5, 115.0], [12.5, 111.2], [7.5, 108.0], [3.0, 105.4],
-            [1.30, 104.30], [1.16, 103.75], [1.65, 102.75], [2.15, 102.05], [2.65, 101.45],
-        ],
-        'KRPUS->SGSIN': [
-            [33.5, 128.0], [29.5, 124.2], [26.0, 121.0], [23.5, 119.0],
-            [19.5, 115.0], [12.5, 111.2], [7.5, 108.0], [3.0, 105.4], [1.35, 104.35],
-        ],
-        'MYPKG->IDTPP': [
-            [2.65, 101.45], [2.15, 102.05], [1.65, 102.75], [1.16, 103.75],
-            [1.22, 104.42], [0.4, 105.2], [-0.8, 106.2], [-2.6, 107.0], [-5.2, 106.9],
-        ],
-        'SGSIN->IDTPP': [
-            [1.22, 104.42], [0.4, 105.2], [-0.8, 106.2], [-2.6, 107.0], [-5.2, 106.9],
-        ],
-        'SGSIN->IDSUB': [
-            [1.22, 104.42], [0.4, 105.5], [-0.8, 107.3], [-2.8, 109.0],
-            [-5.6, 111.5], [-6.8, 112.75],
-        ],
-        'THLCH->SGSIN': [
-            [11.8, 101.1], [8.5, 102.6], [4.8, 104.4], [2.2, 104.8], [1.30, 104.35],
-        ],
+    // Asia - Indonesia navigable maritime sea-lane graph (open-sea junctions & straits).
+    // Routes ANY POL/Hub/POD pair (including newly added ports like HKHKG -> IDSUB) strictly over water.
+    const SEA_GRAPH_NODES = {
+        // Northeast Asia
+        JP_E:     [34.3, 139.6],   // Off Tokyo Bay / Yokohama
+        JP_MID:   [33.3, 135.8],   // Off Nagoya / Osaka / Kobe
+        JP_SW:    [30.8, 131.5],   // South of Kyushu
+        KR_ST:    [34.3, 129.0],   // Korea Strait (Busan)
+        YELLOW:   [35.2, 122.8],   // Yellow Sea (Qingdao / Tianjin / Incheon)
+        ECS_N:    [30.4, 123.3],   // East China Sea (Shanghai / Ningbo)
+        ECS_S:    [26.5, 121.6],   // North of Taiwan Strait
+        TW_ST:    [23.8, 119.3],   // Taiwan Strait (Xiamen / Keelung)
+        TW_S:     [21.6, 119.6],   // South of Taiwan (Kaohsiung)
+        LUZON_ST: [21.0, 121.0],   // Bashi Channel / Luzon Strait
+
+        // South China Sea & Mainland SE Asia
+        HK_OFF:   [21.6, 114.6],   // Off Hong Kong / Shenzhen / Guangzhou
+        VN_N:     [19.5, 108.2],   // Gulf of Tonkin (Haiphong)
+        HAINAN_S: [17.4, 109.8],   // South of Hainan Island
+        SCS_N:    [18.0, 114.2],   // Northern South China Sea
+        SCS_M:    [12.6, 112.0],   // Central South China Sea
+        SCS_S:    [7.5,  109.0],   // Southern South China Sea (well west of Borneo)
+        VN_S:     [9.8,  107.6],   // Off Ho Chi Minh / Vung Tau
+        TH_GULF:  [11.4, 101.0],   // Upper Gulf of Thailand (Laem Chabang)
+        TH_S:     [7.8,  103.0],   // Lower Gulf of Thailand
+        MY_E:     [4.2,  104.6],   // East coast Malay Peninsula
+
+        // Singapore & Malacca Strait
+        SG_E:     [1.30, 104.45],  // Eastern Singapore Strait
+        SG_W:     [1.16, 103.65],  // Western Singapore Strait
+        MLC_S:    [1.90, 102.35],  // Southern Malacca Strait
+        MLC_M:    [2.85, 101.15],  // Off Port Klang
+        MLC_N:    [4.90, 99.60],   // Northern Malacca Strait (Penang / Belawan)
+
+        // Natuna, Riau, Gaspar Strait, Karimata Strait & Java Sea
+        NATUNA_W: [3.2,  106.4],   // West of Natuna (open SCS -> Karimata)
+        RIAU_E:   [0.4,  105.3],   // East of Bintan / Lingga
+        KRM_N:    [0.6,  107.0],   // North Karimata Strait (strictly west of Kalimantan)
+        GASPAR_N: [-0.8, 106.4],   // North of Bangka / Gaspar Strait
+        GASPAR_S: [-2.7, 107.15],  // Gaspar Strait (between Bangka 106.8 & Belitung 107.55)
+        KRM_M:    [-1.8, 108.7],   // Karimata Strait (between Belitung 108.3 & Kalimantan 109.9)
+        KRM_S:    [-3.9, 109.2],   // South Karimata (south of Belitung & west of Tg. Puting)
+        JAVA_W:   [-5.2, 107.0],   // Western Java Sea (north of Jakarta / Tanjung Priok)
+        JAVA_M:   [-5.8, 110.4],   // Central Java Sea (north of Semarang)
+        JAVA_E:   [-6.6, 112.75],  // Eastern Java Sea (approach to Tanjung Perak / Surabaya)
+        MKSR_S:   [-5.4, 118.4],   // South Makassar Strait
     };
+
+    const SEA_GRAPH_EDGES = [
+        ['JP_E', 'JP_MID'],
+        ['JP_MID', 'JP_SW'],
+        ['JP_SW', 'LUZON_ST'],
+        ['JP_SW', 'ECS_N'],
+        ['YELLOW', 'ECS_N'],
+        ['KR_ST', 'ECS_N'],
+        ['ECS_N', 'ECS_S'],
+        ['ECS_S', 'TW_ST'],
+        ['TW_ST', 'TW_S'],
+        ['TW_S', 'LUZON_ST'],
+        ['TW_ST', 'HK_OFF'],
+        ['TW_S', 'HK_OFF'],
+        ['TW_S', 'SCS_N'],
+        ['LUZON_ST', 'SCS_N'],
+        ['HK_OFF', 'SCS_N'],
+        ['VN_N', 'HAINAN_S'],
+        ['HAINAN_S', 'SCS_N'],
+        ['HAINAN_S', 'SCS_M'],
+        ['SCS_N', 'SCS_M'],
+        ['SCS_M', 'SCS_S'],
+        ['SCS_S', 'VN_S'],
+        ['SCS_S', 'NATUNA_W'],
+        ['SCS_S', 'MY_E'],
+        ['TH_GULF', 'TH_S'],
+        ['TH_S', 'MY_E'],
+        ['MY_E', 'SG_E'],
+        ['MY_E', 'NATUNA_W'],
+        ['NATUNA_W', 'SG_E'],
+        ['NATUNA_W', 'KRM_N'],
+        ['SG_E', 'SG_W'],
+        ['SG_W', 'MLC_S'],
+        ['MLC_S', 'MLC_M'],
+        ['MLC_M', 'MLC_N'],
+        ['SG_E', 'RIAU_E'],
+        ['RIAU_E', 'GASPAR_N'],
+        ['RIAU_E', 'KRM_N'],
+        ['KRM_N', 'GASPAR_N'],
+        ['GASPAR_N', 'GASPAR_S'],
+        ['GASPAR_S', 'JAVA_W'],
+        ['KRM_N', 'KRM_M'],
+        ['KRM_M', 'KRM_S'],
+        ['KRM_S', 'JAVA_W'],
+        ['KRM_S', 'JAVA_M'],
+        ['JAVA_W', 'JAVA_M'],
+        ['JAVA_M', 'JAVA_E'],
+        ['JAVA_E', 'MKSR_S'],
+    ];
+
+    function geoDegDist(a, b) {
+        const avgLatRad = ((a[0] + b[0]) / 2) * (Math.PI / 180);
+        const dLat = b[0] - a[0];
+        const dLng = (b[1] - a[1]) * Math.cos(avgLatRad);
+        return Math.hypot(dLat, dLng);
+    }
+
+    const SEA_GRAPH_ADJ = (() => {
+        const adj = {};
+        Object.keys(SEA_GRAPH_NODES).forEach(k => { adj[k] = []; });
+        SEA_GRAPH_EDGES.forEach(([u, v]) => {
+            const w = geoDegDist(SEA_GRAPH_NODES[u], SEA_GRAPH_NODES[v]);
+            adj[u].push({ to: v, w });
+            adj[v].push({ to: u, w });
+        });
+        return adj;
+    })();
+
+    function findAnchorNodes(pt) {
+        const ranked = Object.entries(SEA_GRAPH_NODES)
+            .map(([id, coord]) => ({ id, dist: geoDegDist(pt, coord) }))
+            .sort((a, b) => a.dist - b.dist);
+
+        if (!ranked.length || ranked[0].dist > 20) return [];
+
+        const anchors = [ranked[0]];
+        // Allow connecting to a close secondary sea node (e.g., SGSIN connects to both SG_W and SG_E)
+        if (ranked[1] && ranked[1].dist <= 0.9) {
+            anchors.push(ranked[1]);
+        }
+        return anchors;
+    }
+
+    function findSeaRouteBetween(fromPt, toPt) {
+        // Very short coastal hop doesn't need open-ocean routing
+        if (geoDegDist(fromPt, toPt) < 1.2) {
+            return [];
+        }
+
+        const startAnchors = findAnchorNodes(fromPt);
+        const endAnchors = findAnchorNodes(toPt);
+        if (!startAnchors.length || !endAnchors.length) {
+            const midLat = (fromPt[0] + toPt[0]) / 2;
+            const midLng = (fromPt[1] + toPt[1]) / 2;
+            const dLat = toPt[0] - fromPt[0];
+            const dLng = toPt[1] - fromPt[1];
+            return [[midLat - dLng * 0.08, midLng + dLat * 0.08]];
+        }
+
+        const dist = { __START__: 0 };
+        const prev = {};
+        const unvisited = new Set(['__START__', '__END__', ...Object.keys(SEA_GRAPH_NODES)]);
+
+        const endMap = new Map(endAnchors.map(a => [a.id, a.dist]));
+
+        while (unvisited.size > 0) {
+            let cur = null;
+            let best = Infinity;
+            unvisited.forEach(node => {
+                const d = dist[node] ?? Infinity;
+                if (d < best) {
+                    best = d;
+                    cur = node;
+                }
+            });
+
+            if (cur === null || cur === '__END__' || best === Infinity) break;
+            unvisited.delete(cur);
+
+            const neighbors = [];
+            if (cur === '__START__') {
+                startAnchors.forEach(a => neighbors.push({ to: a.id, w: a.dist }));
+            } else {
+                (SEA_GRAPH_ADJ[cur] || []).forEach(n => neighbors.push(n));
+                if (endMap.has(cur)) {
+                    neighbors.push({ to: '__END__', w: endMap.get(cur) });
+                }
+            }
+
+            neighbors.forEach(({ to, w }) => {
+                if (!unvisited.has(to)) return;
+                const alt = best + w;
+                if (alt < (dist[to] ?? Infinity)) {
+                    dist[to] = alt;
+                    prev[to] = cur;
+                }
+            });
+        }
+
+        if (!prev.__END__) return [];
+
+        const nodeIds = [];
+        let cursor = prev.__END__;
+        while (cursor && cursor !== '__START__') {
+            nodeIds.push(cursor);
+            cursor = prev[cursor];
+        }
+        nodeIds.reverse();
+        return nodeIds.map(id => SEA_GRAPH_NODES[id]);
+    }
 
     function escHtml(str) {
         return String(str ?? '')
@@ -327,26 +465,18 @@
 
         const raw = [[valid[0].lat, valid[0].lng]];
         for (let i = 0; i < valid.length - 1; i++) {
-            const from = valid[i];
-            const to = valid[i + 1];
-            const key = `${from.code}->${to.code}`;
-            const revKey = `${to.code}->${from.code}`;
-
-            if (SEA_LANE_CORRIDORS[key]) {
-                SEA_LANE_CORRIDORS[key].forEach(pt => raw.push(pt));
-            } else if (SEA_LANE_CORRIDORS[revKey]) {
-                [...SEA_LANE_CORRIDORS[revKey]].reverse().forEach(pt => raw.push(pt));
-            } else {
-                // Gentle sea-curve fallback for custom user-defined routes
-                const midLat = (from.lat + to.lat) / 2;
-                const midLng = (from.lng + to.lng) / 2;
-                const dLat = to.lat - from.lat;
-                const dLng = to.lng - from.lng;
-                raw.push([midLat - dLng * 0.08, midLng + dLat * 0.08]);
-            }
-            raw.push([to.lat, to.lng]);
+            const fromPt = [valid[i].lat, valid[i].lng];
+            const toPt = [valid[i + 1].lat, valid[i + 1].lng];
+            const seaPts = findSeaRouteBetween(fromPt, toPt);
+            seaPts.forEach(pt => {
+                const last = raw[raw.length - 1];
+                if (!last || geoDegDist(last, pt) > 0.15) {
+                    raw.push(pt);
+                }
+            });
+            raw.push(toPt);
         }
-        return smoothLatLngs(raw, 6);
+        return smoothLatLngs(raw, 5);
     }
 
     function computeBearingDeg(fromPt, toPt) {
@@ -360,25 +490,22 @@
 
     function sliceTrackAtProgress(latlngs, progressPct) {
         if (!latlngs || latlngs.length === 0) {
-            return { point: [6.0, 112.0], completed: [], remaining: [], bearingDeg: 0 };
+            return { point: [6.0, 112.0], completed: [], remaining: [], bearingDeg: 0, progressPct: 0 };
         }
         if (latlngs.length === 1 || progressPct <= 0) {
             const bearingDeg = latlngs.length > 1 ? computeBearingDeg(latlngs[0], latlngs[Math.min(2, latlngs.length - 1)]) : 0;
-            return { point: latlngs[0], completed: [latlngs[0]], remaining: latlngs, bearingDeg };
+            return { point: latlngs[0], completed: [], remaining: latlngs, bearingDeg, progressPct: 0 };
         }
         if (progressPct >= 100) {
             const last = latlngs[latlngs.length - 1];
             const prev = latlngs[Math.max(0, latlngs.length - 3)];
-            return { point: last, completed: latlngs, remaining: [last], bearingDeg: computeBearingDeg(prev, last) };
+            return { point: last, completed: latlngs, remaining: [last], bearingDeg: computeBearingDeg(prev, last), progressPct: 100 };
         }
 
         const segLengths = [];
         let total = 0;
         for (let i = 0; i < latlngs.length - 1; i++) {
-            const avgLatRad = ((latlngs[i][0] + latlngs[i + 1][0]) / 2) * (Math.PI / 180);
-            const dLat = latlngs[i + 1][0] - latlngs[i][0];
-            const dLng = (latlngs[i + 1][1] - latlngs[i][1]) * Math.cos(avgLatRad);
-            const d = Math.hypot(dLat, dLng);
+            const d = geoDegDist(latlngs[i], latlngs[i + 1]);
             segLengths.push(d);
             total += d;
         }
@@ -398,7 +525,7 @@
                 const ahead = latlngs[Math.min(latlngs.length - 1, i + 2)];
                 const behind = latlngs[Math.max(0, i - 1)];
                 const bearingDeg = computeBearingDeg(behind, ahead);
-                return { point: pt, completed, remaining, bearingDeg };
+                return { point: pt, completed, remaining, bearingDeg, progressPct };
             }
             completed.push(latlngs[i + 1]);
             target -= segLengths[i];
@@ -406,7 +533,110 @@
 
         const last = latlngs[latlngs.length - 1];
         const prev = latlngs[Math.max(0, latlngs.length - 3)];
-        return { point: last, completed: latlngs, remaining: [last], bearingDeg: computeBearingDeg(prev, last) };
+        return { point: last, completed: latlngs, remaining: [last], bearingDeg: computeBearingDeg(prev, last), progressPct: 100 };
+    }
+
+    /**
+     * Project a live AIS GPS point onto the curved maritime sea-lane track.
+     * Ensures the bright completed line ends EXACTLY at the actual vessel position and progress % matches reality.
+     */
+    function projectPointOntoTrack(latlngs, targetPt) {
+        if (!latlngs || latlngs.length < 2) {
+            return { point: targetPt, completed: [], remaining: latlngs || [], bearingDeg: 0, progressPct: 0 };
+        }
+
+        const cosRef = Math.cos(targetPt[0] * (Math.PI / 180));
+        const segLengths = [];
+        let total = 0;
+        for (let i = 0; i < latlngs.length - 1; i++) {
+            const d = geoDegDist(latlngs[i], latlngs[i + 1]);
+            segLengths.push(d);
+            total += d;
+        }
+
+        if (total <= 1e-5) {
+            return { point: targetPt, completed: [], remaining: latlngs, bearingDeg: 0, progressPct: 0 };
+        }
+
+        let bestIdx = 0;
+        let bestT = 0;
+        let bestDistSq = Infinity;
+        let bestTraveled = 0;
+        let cumulative = 0;
+
+        for (let i = 0; i < latlngs.length - 1; i++) {
+            const ax = latlngs[i][1] * cosRef;
+            const ay = latlngs[i][0];
+            const bx = latlngs[i + 1][1] * cosRef;
+            const by = latlngs[i + 1][0];
+            const px = targetPt[1] * cosRef;
+            const py = targetPt[0];
+
+            const abx = bx - ax;
+            const aby = by - ay;
+            const abLenSq = abx * abx + aby * aby;
+            const t = abLenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / abLenSq)) : 0;
+
+            const projX = ax + t * abx;
+            const projY = ay + t * aby;
+            const distSq = (px - projX) ** 2 + (py - projY) ** 2;
+
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                bestIdx = i;
+                bestT = t;
+                bestTraveled = cumulative + t * segLengths[i];
+            }
+            cumulative += segLengths[i];
+        }
+
+        const offTrackDeg = Math.sqrt(bestDistSq);
+        const progressPct = Math.max(0, Math.min(99, Math.round((bestTraveled / total) * 100)));
+        const projPt = [
+            latlngs[bestIdx][0] + (latlngs[bestIdx + 1][0] - latlngs[bestIdx][0]) * bestT,
+            latlngs[bestIdx][1] + (latlngs[bestIdx + 1][1] - latlngs[bestIdx][1]) * bestT,
+        ];
+
+        // If ship is still parked/anchored right at origin or far away before reaching POL, keep completed stub short/empty
+        let completed = [];
+        if (progressPct > 0 || offTrackDeg < 0.8) {
+            completed = [...latlngs.slice(0, bestIdx + 1), projPt];
+            if (offTrackDeg < 1.8 && geoDegDist(projPt, targetPt) > 0.02) {
+                completed.push(targetPt);
+            }
+        }
+
+        const remaining = [targetPt, ...latlngs.slice(bestIdx + 1)];
+        const ahead = latlngs[Math.min(latlngs.length - 1, bestIdx + 2)];
+        const behind = latlngs[Math.max(0, bestIdx - 1)];
+        const bearingDeg = computeBearingDeg(behind, ahead);
+
+        return { point: targetPt, completed, remaining, bearingDeg, progressPct };
+    }
+
+    function computeShipmentTrackData(item) {
+        const track = buildMaritimeTrack(item.waypoints);
+        const hasAis = Boolean(item.ais && item.ais.lat != null && item.ais.lng != null);
+        const isPreDeparture = ['draft', 'booking_confirmed', 'part_confirmed', 'cancelled'].includes(item.status);
+        const isArrived = ['arrived_pod', 'customs_clearance', 'warehouse_delivery', 'completed'].includes(item.status);
+
+        if (isPreDeparture) {
+            const slice = sliceTrackAtProgress(track, 0);
+            return { track, slice, effectiveProgress: 0, progressSource: hasAis ? 'ais' : 'schedule' };
+        }
+
+        if (isArrived) {
+            const slice = sliceTrackAtProgress(track, 100);
+            return { track, slice, effectiveProgress: 100, progressSource: hasAis ? 'ais' : 'schedule' };
+        }
+
+        if (hasAis && track.length >= 2) {
+            const slice = projectPointOntoTrack(track, [Number(item.ais.lat), Number(item.ais.lng)]);
+            return { track, slice, effectiveProgress: slice.progressPct, progressSource: 'ais' };
+        }
+
+        const slice = sliceTrackAtProgress(track, item.progress);
+        return { track, slice, effectiveProgress: item.progress, progressSource: 'schedule' };
     }
 
     function fitAsiaIndonesiaView(animate = true) {
@@ -526,12 +756,10 @@
         const selectedItem = state.shipments.find(s => s.id === selectedShipmentId) || null;
         const selectedPortCodes = new Set((selectedItem?.waypoints || []).map(w => w.code));
 
-        // 1. Precompute tracks & progress slices for all active shipments
-        const tracksById = new Map();
+        // 1. Precompute sea-lane tracks & AIS-projected (or schedule-based) slices for all active shipments
+        tracksById.clear();
         state.shipments.forEach(item => {
-            const track = buildMaritimeTrack(item.waypoints);
-            const slice = sliceTrackAtProgress(track, item.progress);
-            tracksById.set(item.id, { track, slice });
+            tracksById.set(item.id, computeShipmentTrackData(item));
         });
 
         // 2. Draw shipping lanes (selected shipment drawn last so it sits on top)
@@ -562,7 +790,7 @@
                 });
                 plannedLine.addTo(routesLayer);
 
-                // Completed voyage progress (crisp solid glowing track)
+                // Completed voyage progress (crisp solid glowing track ending at actual AIS / estimated vessel)
                 if (data.slice.completed.length >= 2) {
                     L.polyline(data.slice.completed, {
                         color,
@@ -761,7 +989,7 @@
                 `<div class="mono" style="font-weight:800; color:${color};">${escHtml(item.shipment_code)}</div>` +
                 `<div style="font-weight:700; color:#fff;">${escHtml(item.vessel_name)} <span style="color:#94a3b8; font-weight:500;">${escHtml(item.voyage_number)}</span></div>` +
                 `<div class="mono" style="color:#67e8f9; font-size:10.5px;">${escHtml(item.route_chain)}</div>` +
-                `<div style="color:#cbd5e1; font-size:10.5px; margin-top:2px;">${escHtml(item.status_label)} · <strong>${item.progress}%</strong></div>` +
+                `<div style="color:#cbd5e1; font-size:10.5px; margin-top:2px;">${escHtml(item.status_label)} · <strong>${data.effectiveProgress}%</strong></div>` +
                 aisTooltipLine +
                 delayInfo,
                 {
@@ -796,6 +1024,11 @@
         link.href = item.detail_url;
 
         const hasAis = Boolean(item.ais && item.ais.lat != null && item.ais.lng != null);
+        const trackData = tracksById.get(item.id) || computeShipmentTrackData(item);
+        const effectiveProgress = trackData.effectiveProgress;
+        const scheduleProgress = item.schedule_progress ?? item.progress;
+        const showScheduleDiff = hasAis && trackData.progressSource === 'ais' && Math.abs(scheduleProgress - effectiveProgress) >= 10;
+
         const delayBanner = item.is_delayed
             ? `<div style="background:rgba(239,68,68,0.16); border:1px solid rgba(239,68,68,0.35); color:#fecaca; padding:8px 10px; border-radius:8px; font-size:12px;">
                     <strong>DELAY +${item.delay_days} HARI:</strong> ${escHtml(item.delay_reason || 'Keterlambatan jadwal terdeteksi.')}
@@ -880,12 +1113,15 @@
                 </div>
             </div>
             <div>
-                <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--tv-ink-sub); margin-bottom:4px;">
-                    <span>Voyage Progress</span>
-                    <strong class="mono" style="color:#fff;">${item.progress}%</strong>
+                <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--tv-ink-sub); margin-bottom:4px; gap:8px;">
+                    <span>Voyage Progress ${trackData.progressSource === 'ais' ? '(Aktual AIS)' : '(Jadwal)'}</span>
+                    <span class="mono">
+                        <strong style="color:#fff;">${effectiveProgress}%</strong>
+                        ${showScheduleDiff ? `<span style="color:#fbbf24; font-size:10.5px; margin-left:4px;">(Jadwal: ${scheduleProgress}%)</span>` : ''}
+                    </span>
                 </div>
                 <div class="tv-progress" style="width:100%; height:8px;">
-                    <div class="tv-progress-bar ${item.is_delayed ? 'delayed' : (item.progress >= 100 ? 'done' : '')}" style="width:${item.progress}%;"></div>
+                    <div class="tv-progress-bar ${item.is_delayed ? 'delayed' : (effectiveProgress >= 100 ? 'done' : '')}" style="width:${effectiveProgress}%;"></div>
                 </div>
             </div>
         `;
@@ -903,6 +1139,7 @@
         }
 
         tbody.innerHTML = state.shipments.map(item => {
+            const effProgress = tracksById.get(item.id)?.effectiveProgress ?? item.progress;
             const trClass = [
                 item.id === selectedShipmentId ? 'selected' : '',
                 item.is_delayed ? 'delayed-row' : '',
@@ -950,7 +1187,7 @@
                             ${item.is_delayed ? `<span class="tv-badge red">DELAY +${item.delay_days}H</span>` : ''}
                         </div>
                         <div class="tv-progress">
-                            <div class="tv-progress-bar ${item.is_delayed ? 'delayed' : (item.progress >= 100 ? 'done' : '')}" style="width:${item.progress}%;"></div>
+                            <div class="tv-progress-bar ${item.is_delayed ? 'delayed' : (effProgress >= 100 ? 'done' : '')}" style="width:${effProgress}%;"></div>
                         </div>
                     </td>
                 </tr>

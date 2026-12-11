@@ -213,6 +213,7 @@ class MonitoringController extends Controller
                 'status_short' => $s->status_short,
                 'status_tone' => $s->status_tone,
                 'progress' => $s->voyage_progress,
+                'schedule_progress' => $s->schedule_progress,
                 'position_mode' => $ais !== null ? 'ais' : 'estimated',
                 'ais' => $ais,
                 'is_delayed' => (bool) $s->is_delayed,

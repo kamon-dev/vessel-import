@@ -543,5 +543,50 @@ class VesselImportWorkflowTest extends TestCase
         // 4. Artisan command runs cleanly for a single IMO
         $this->artisan('vessels:sync-ais --imo=9553995 --force')
             ->assertExitCode(0);
+
+        // 5. Voyage progress reflects actual AIS location near origin instead of elapsed time schedule_progress
+        $hkhkg = Port::create([
+            'code' => 'HKHKG',
+            'name' => 'Hong Kong Port',
+            'country' => 'Hong Kong',
+            'port_type' => 'origin',
+            'latitude' => 22.3193,
+            'longitude' => 114.1694,
+            'timezone' => 'Asia/Hong_Kong',
+            'is_active' => true,
+        ]);
+
+        $anchoredShip = Shipment::create([
+            'shipment_code' => 'SHP-2026-0011',
+            'vessel_name' => 'WAN HAI 352',
+            'vessel_imo' => 'IMO9553995',
+            'voyage_number' => 'S049',
+            'carrier' => 'Wan Hai Lines',
+            'container_type' => '40HC',
+            'container_count' => 3,
+            'origin_port_id' => $hkhkg->id,
+            'destination_port_id' => $dest->id,
+            'route_summary' => 'HKHKG → IDSUB',
+            'etd_origin' => now()->subDays(8),
+            'atd_origin' => now()->subDays(8),
+            'eta_destination' => now()->addDays(2),
+            'status' => Shipment::STATUS_IN_TRANSIT,
+            'ais_lat' => 22.0821,
+            'ais_lng' => 113.9133,
+            'ais_cog' => 173.3,
+            'ais_sog' => 0.1,
+            'ais_position_at' => now()->subMinutes(10),
+            'ais_synced_at' => now(),
+            'ais_source' => 'vesselapi',
+        ]);
+
+        $this->assertGreaterThanOrEqual(75, $anchoredShip->schedule_progress);
+        $this->assertLessThanOrEqual(5, $anchoredShip->voyage_progress);
+
+        $feed = $this->getJson(route('api.monitoring.feed'))->assertOk();
+        $anchoredPayload = collect($feed->json('shipments'))->firstWhere('shipment_code', 'SHP-2026-0011');
+        $this->assertNotNull($anchoredPayload);
+        $this->assertLessThanOrEqual(5, $anchoredPayload['progress']);
+        $this->assertGreaterThanOrEqual(75, $anchoredPayload['schedule_progress']);
     }
 }

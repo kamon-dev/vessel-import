@@ -448,7 +448,7 @@ class Shipment extends Model
         return ($this->originPort?->code ?? '?').' → '.($this->destinationPort?->code ?? '?');
     }
 
-    public function getVoyageProgressAttribute(): int
+    public function getScheduleProgressAttribute(): int
     {
         if (in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_WAREHOUSE_DELIVERY, self::STATUS_CUSTOMS_CLEARANCE, self::STATUS_ARRIVED_POD], true)) {
             return 100;
@@ -469,6 +469,114 @@ class Shipment extends Model
         $elapsedSeconds = $start->diffInSeconds(now(), false);
 
         return (int) max(5, min(96, round(($elapsedSeconds / $totalSeconds) * 100)));
+    }
+
+    public function getVoyageProgressAttribute(): int
+    {
+        if (in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_WAREHOUSE_DELIVERY, self::STATUS_CUSTOMS_CLEARANCE, self::STATUS_ARRIVED_POD], true)) {
+            return 100;
+        }
+
+        if (in_array($this->status, [self::STATUS_DRAFT, self::STATUS_BOOKING_CONFIRMED, self::STATUS_PART_CONFIRMED, self::STATUS_CANCELLED], true)) {
+            return 0;
+        }
+
+        $ais = $this->resolvedAisPosition();
+        if ($ais !== null && isset($ais['lat'], $ais['lng'])) {
+            $aisProgress = $this->computeAisProgress((float) $ais['lat'], (float) $ais['lng']);
+            if ($aisProgress !== null) {
+                return $aisProgress;
+            }
+        }
+
+        return $this->schedule_progress;
+    }
+
+    /**
+     * Project an actual AIS coordinate onto the shipment's waypoint chain to compute actual voyage progress (0-99%).
+     */
+    protected function computeAisProgress(float $aisLat, float $aisLng): ?int
+    {
+        $points = [];
+
+        $legs = $this->relationLoaded('legs') ? $this->legs : $this->legs()->with(['fromPort', 'toPort'])->get();
+        if ($legs->isNotEmpty()) {
+            $first = $legs->first()->fromPort;
+            if ($first && $first->latitude !== null && $first->longitude !== null) {
+                $points[] = [(float) $first->latitude, (float) $first->longitude];
+            }
+            foreach ($legs as $leg) {
+                $to = $leg->toPort;
+                if ($to && $to->latitude !== null && $to->longitude !== null) {
+                    $points[] = [(float) $to->latitude, (float) $to->longitude];
+                }
+            }
+        } else {
+            $origin = $this->relationLoaded('originPort') ? $this->originPort : $this->originPort()->first();
+            $dest = $this->relationLoaded('destinationPort') ? $this->destinationPort : $this->destinationPort()->first();
+            if ($origin && $origin->latitude !== null && $origin->longitude !== null) {
+                $points[] = [(float) $origin->latitude, (float) $origin->longitude];
+            }
+            if ($dest && $dest->latitude !== null && $dest->longitude !== null) {
+                $points[] = [(float) $dest->latitude, (float) $dest->longitude];
+            }
+        }
+
+        if (count($points) < 2) {
+            return null;
+        }
+
+        $cosRef = cos(deg2rad($aisLat));
+        $segLengths = [];
+        $totalLength = 0.0;
+
+        for ($i = 0; $i < count($points) - 1; $i++) {
+            $dLat = $points[$i + 1][0] - $points[$i][0];
+            $dLng = ($points[$i + 1][1] - $points[$i][1]) * $cosRef;
+            $len = hypot($dLat, $dLng);
+            $segLengths[$i] = $len;
+            $totalLength += $len;
+        }
+
+        if ($totalLength <= 0.0001) {
+            return null;
+        }
+
+        $bestDistSq = INF;
+        $bestTraveled = 0.0;
+        $cumulative = 0.0;
+
+        for ($i = 0; $i < count($points) - 1; $i++) {
+            $ax = $points[$i][1] * $cosRef;
+            $ay = $points[$i][0];
+            $bx = $points[$i + 1][1] * $cosRef;
+            $by = $points[$i + 1][0];
+            $px = $aisLng * $cosRef;
+            $py = $aisLat;
+
+            $abx = $bx - $ax;
+            $aby = $by - $ay;
+            $abLenSq = ($abx * $abx) + ($aby * $aby);
+
+            $t = $abLenSq > 0.0
+                ? max(0.0, min(1.0, (($px - $ax) * $abx + ($py - $ay) * $aby) / $abLenSq))
+                : 0.0;
+
+            $projX = $ax + $t * $abx;
+            $projY = $ay + $t * $aby;
+            $distSq = (($px - $projX) ** 2) + (($py - $projY) ** 2);
+
+            if ($distSq < $bestDistSq) {
+                $bestDistSq = $distSq;
+                $bestTraveled = $cumulative + ($t * $segLengths[$i]);
+            }
+
+            $cumulative += $segLengths[$i];
+        }
+
+        $pct = (int) round(($bestTraveled / $totalLength) * 100);
+
+        return max(0, min(99, $pct));
     }
 
     public function freeStorageRemainingDays(): ?int
