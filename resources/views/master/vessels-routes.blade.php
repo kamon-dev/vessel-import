@@ -254,19 +254,41 @@
                     <thead>
                         <tr>
                             <th>Nama Vessel</th>
-                            <th>IMO Number</th>
+                            <th>IMO / MMSI</th>
                             <th>Carrier / Shipping Line</th>
-                            <th>Bendera</th>
+                            <th>Posisi AIS Terakhir</th>
                             <th>Kapasitas</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach($vessels as $v)
                             <tr>
-                                <td style="font-weight:700;">{{ $v->name }}</td>
-                                <td class="mono" style="font-size:12px;">{{ $v->imo_number ?: '-' }}</td>
+                                <td>
+                                    <div style="font-weight:700;">{{ $v->name }}</div>
+                                    <div style="font-size:11.5px; color:var(--ink-muted);">{{ $v->flag ?: '-' }}</div>
+                                </td>
+                                <td class="mono" style="font-size:12px;">
+                                    <div>{{ $v->imo_number ?: '-' }}</div>
+                                    @if($v->mmsi)
+                                        <div style="font-size:11px; color:var(--ink-muted);">MMSI: {{ $v->mmsi }}</div>
+                                    @endif
+                                    @if($v->clean_imo)
+                                        <a href="https://www.vesselfinder.com/?imo={{ $v->clean_imo }}" target="_blank" rel="noopener" style="font-size:11px; font-weight:600;">VesselFinder ↗</a>
+                                    @endif
+                                </td>
                                 <td>{{ $v->carrier }}</td>
-                                <td>{{ $v->flag ?: '-' }}</td>
+                                <td class="mono" style="font-size:11.5px;">
+                                    @if($v->has_live_ais)
+                                        <span class="badge badge-success" style="font-size:10.5px;">LIVE AIS</span>
+                                        <div style="margin-top:3px;">{{ number_format($v->last_lat, 4) }}°, {{ number_format($v->last_lng, 4) }}°</div>
+                                        <div style="font-size:10.5px; color:var(--ink-muted);">
+                                            {{ $v->last_sog !== null ? number_format($v->last_sog, 1).' kn' : '-' }}
+                                            · {{ $v->last_position_at?->diffForHumans() ?? '-' }}
+                                        </div>
+                                    @else
+                                        <span style="color:var(--ink-muted);">Belum disinkronkan</span>
+                                    @endif
+                                </td>
                                 <td class="mono">{{ $v->capacity_teu ? number_format($v->capacity_teu) . ' TEU' : '-' }}</td>
                             </tr>
                         @endforeach
@@ -283,25 +305,31 @@
                 @csrf
                 <div class="form-field">
                     <label class="form-label">Nama Vessel <span class="req">*</span></label>
-                    <input type="text" name="name" class="form-control" required placeholder="MV MSC Gulsun">
+                    <input type="text" name="name" class="form-control" required placeholder="WAN HAI 352">
                 </div>
                 <div class="form-field">
                     <label class="form-label">Carrier / Shipping Line <span class="req">*</span></label>
-                    <input type="text" name="carrier" class="form-control" required placeholder="MSC Mediterranean Shipping">
+                    <input type="text" name="carrier" class="form-control" required placeholder="Wan Hai Lines">
                 </div>
                 <div class="form-grid">
                     <div class="form-field">
-                        <label class="form-label">IMO Number</label>
-                        <input type="text" name="imo_number" class="form-control mono" placeholder="IMO9839430">
+                        <label class="form-label">IMO Number (7 digit)</label>
+                        <input type="text" name="imo_number" class="form-control mono" placeholder="9553995 / IMO9553995">
                     </div>
                     <div class="form-field">
-                        <label class="form-label">Bendera</label>
-                        <input type="text" name="flag" class="form-control" placeholder="Panama">
+                        <label class="form-label">MMSI (9 digit, Opsional)</label>
+                        <input type="text" name="mmsi" class="form-control mono" placeholder="563123456">
                     </div>
                 </div>
-                <div class="form-field">
-                    <label class="form-label">Kapasitas (TEU)</label>
-                    <input type="number" name="capacity_teu" class="form-control mono" placeholder="23756">
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-label">Bendera</label>
+                        <input type="text" name="flag" class="form-control" placeholder="Singapore">
+                    </div>
+                    <div class="form-field">
+                        <label class="form-label">Kapasitas (TEU)</label>
+                        <input type="number" name="capacity_teu" class="form-control mono" placeholder="3055">
+                    </div>
                 </div>
                 <button type="submit" class="btn btn-primary">Simpan Vessel</button>
             </form>

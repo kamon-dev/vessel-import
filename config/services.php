@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'vesselapi' => [
+        'key' => env('VESSELAPI_KEY'),
+        'base_url' => rtrim((string) env('VESSELAPI_BASE_URL', 'https://api.vesselapi.com/v1'), '/'),
+        'timeout' => (int) env('VESSELAPI_TIMEOUT', 15),
+        'cooldown_minutes' => (int) env('VESSELAPI_COOLDOWN_MINUTES', 30),
+    ],
+
 ];

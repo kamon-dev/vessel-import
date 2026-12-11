@@ -13,7 +13,9 @@ use App\Models\Vessel;
 use App\Services\RouteSuggestionService;
 use App\Services\ShipmentAutomationService;
 use App\Services\ShipmentLoggerService;
+use App\Services\VesselApiService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +28,7 @@ class ShipmentController extends Controller
         protected ShipmentLoggerService $logger,
         protected ShipmentAutomationService $automation,
         protected RouteSuggestionService $routeSuggest,
+        protected VesselApiService $vesselApi,
     ) {}
 
     public function index(Request $request): View
@@ -106,6 +109,8 @@ class ShipmentController extends Controller
         $validated = $request->validate([
             'vessel_id' => ['nullable', 'exists:vessels,id'],
             'vessel_name' => ['nullable', 'string', 'max:150'],
+            'vessel_imo' => ['nullable', 'string', 'max:30'],
+            'vessel_mmsi' => ['nullable', 'string', 'max:20'],
             'voyage_number' => ['nullable', 'string', 'max:60'],
             'carrier' => ['nullable', 'string', 'max:120'],
             'container_specs' => ['nullable', 'array', 'min:1'],
@@ -134,14 +139,18 @@ class ShipmentController extends Controller
         $primaryType = $specs[0]['container_type'] ?? '40HC';
 
         $vessel = ! empty($validated['vessel_id']) ? Vessel::find($validated['vessel_id']) : null;
+        $cleanImo = Vessel::normalizeImo($validated['vessel_imo'] ?? null);
+        $cleanMmsi = Vessel::normalizeMmsi($validated['vessel_mmsi'] ?? null);
         $originPort = Port::find($validated['origin_port_id']);
         $destPort = Port::find($validated['destination_port_id']);
 
-        $shipment = DB::transaction(function () use ($validated, $request, $vessel, $originPort, $destPort, $specs, $totalCount, $primaryType): Shipment {
+        $shipment = DB::transaction(function () use ($validated, $request, $vessel, $cleanImo, $cleanMmsi, $originPort, $destPort, $specs, $totalCount, $primaryType): Shipment {
             $shipment = Shipment::create([
                 'shipment_code' => Shipment::generateCode(),
                 'vessel_id' => $vessel?->id,
                 'vessel_name' => ($validated['vessel_name'] ?? null) ?: ($vessel?->name ?? 'TBA Vessel'),
+                'vessel_imo' => $cleanImo ? 'IMO'.$cleanImo : ($vessel?->imo_number ?? null),
+                'vessel_mmsi' => $cleanMmsi ?: ($vessel?->mmsi ?? null),
                 'voyage_number' => $validated['voyage_number'] ?? null,
                 'carrier' => ($validated['carrier'] ?? null) ?: ($vessel?->carrier ?? null),
                 'container_type' => $primaryType,
@@ -219,8 +228,12 @@ class ShipmentController extends Controller
         ]);
 
         $masterParts = Part::where('is_active', true)->orderBy('part_number')->get();
+        $aisConfig = [
+            'configured' => $this->vesselApi->isConfigured(),
+            'remaining_quota' => $this->vesselApi->getLastRateLimitRemaining(),
+        ];
 
-        return view('shipments.show', compact('shipment', 'masterParts'));
+        return view('shipments.show', compact('shipment', 'masterParts', 'aisConfig'));
     }
 
     /**
@@ -265,6 +278,8 @@ class ShipmentController extends Controller
             'bl_number' => ['nullable', 'string', 'max:80'],
             'vessel_id' => ['nullable', 'exists:vessels,id'],
             'vessel_name' => ['required', 'string', 'max:150'],
+            'vessel_imo' => ['nullable', 'string', 'max:30'],
+            'vessel_mmsi' => ['nullable', 'string', 'max:20'],
             'voyage_number' => ['required', 'string', 'max:60'],
             'carrier' => ['nullable', 'string', 'max:120'],
             'containers' => ['nullable', 'array', 'min:1'],
@@ -330,7 +345,11 @@ class ShipmentController extends Controller
             ? Shipment::STATUS_BOOKING_CONFIRMED
             : $previousStatus;
 
-        DB::transaction(function () use ($validated, $request, $shipment, $newStatus, $previousStatus, $containerRows) {
+        $selectedVessel = ! empty($validated['vessel_id']) ? Vessel::find($validated['vessel_id']) : null;
+        $cleanImo = Vessel::normalizeImo($validated['vessel_imo'] ?? null);
+        $cleanMmsi = Vessel::normalizeMmsi($validated['vessel_mmsi'] ?? null);
+
+        DB::transaction(function () use ($validated, $request, $shipment, $newStatus, $previousStatus, $containerRows, $selectedVessel, $cleanImo, $cleanMmsi) {
             $portMap = Port::whereIn('id', collect($validated['legs'])->flatMap(fn ($l) => [$l['from_port_id'], $l['to_port_id']])->unique())->pluck('code', 'id');
 
             $routeCodes = [];
@@ -345,11 +364,22 @@ class ShipmentController extends Controller
             $firstLegEtd = Carbon::parse($validated['legs'][0]['etd']);
             $lastLegEta = Carbon::parse($validated['legs'][count($validated['legs']) - 1]['eta']);
 
+            $resolvedImo = $cleanImo
+                ? 'IMO'.$cleanImo
+                : ($request->has('vessel_imo') && trim((string) $request->input('vessel_imo')) === ''
+                    ? ($selectedVessel?->imo_number ?? null)
+                    : ($selectedVessel?->imo_number ?? $shipment->vessel_imo));
+
+            $resolvedMmsi = $cleanMmsi
+                ?: ($selectedVessel?->mmsi ?? $shipment->vessel_mmsi);
+
             $shipment->update([
                 'booking_number' => strtoupper(trim($validated['booking_number'])),
                 'bl_number' => ! empty($validated['bl_number']) ? strtoupper(trim($validated['bl_number'])) : null,
                 'vessel_id' => $validated['vessel_id'] ?? $shipment->vessel_id,
                 'vessel_name' => $validated['vessel_name'],
+                'vessel_imo' => $resolvedImo,
+                'vessel_mmsi' => $resolvedMmsi,
                 'voyage_number' => $validated['voyage_number'],
                 'carrier' => $validated['carrier'] ?? $shipment->carrier,
                 'origin_port_id' => $validated['origin_port_id'],
@@ -755,6 +785,35 @@ class ShipmentController extends Controller
         }
 
         return back()->with('success', $msg);
+    }
+
+    /**
+     * Fetch live AIS position for a single shipment's vessel via VesselAPI.com.
+     */
+    public function syncAis(Request $request, Shipment $shipment): RedirectResponse|JsonResponse
+    {
+        // Allow optional inline IMO update right from the sync form if user supplies one
+        if ($request->filled('vessel_imo')) {
+            $cleanImo = Vessel::normalizeImo((string) $request->input('vessel_imo'));
+            if ($cleanImo) {
+                $shipment->update(['vessel_imo' => 'IMO'.$cleanImo]);
+            }
+        }
+
+        $result = $this->vesselApi->syncShipment($shipment->fresh(['vessel']), force: true);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => $result['ok'],
+                'status' => $result['status'] ?? null,
+                'message' => $result['message'] ?? '',
+                'api_calls' => $result['api_calls'] ?? 0,
+                'remaining_quota' => $result['remaining_quota'] ?? $this->vesselApi->getLastRateLimitRemaining(),
+                'position' => $result['position'] ?? $shipment->fresh(['vessel'])->resolvedAisPosition(),
+            ], $result['ok'] ? 200 : 422);
+        }
+
+        return back()->with($result['ok'] ? 'success' : 'error', $result['message'] ?? 'Sinkronisasi AIS selesai.');
     }
 
     /**

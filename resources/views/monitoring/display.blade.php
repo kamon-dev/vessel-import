@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Display Monitoring Vessel — VessTrack Control Tower</title>
     <meta name="description" content="Display monitoring real-time jadwal kapal import material/part number, peta rute pelayaran, status ETD/ATD/ETA/ATA, dan ticker alert keterlambatan.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -42,6 +43,9 @@
             <option value="delayed" {{ $selectedFilter === 'delayed' ? 'selected' : '' }}>Hanya Delay</option>
         </select>
 
+        <button type="button" class="tv-btn ais" id="syncAisBtn" title="Tarik posisi AIS aktual kapal dari VesselAPI.com (1 batch API call)">
+            ● Sync AIS
+        </button>
         <button type="button" class="tv-btn" id="refreshNowBtn">↻ Sync (<span id="refreshCountdown" class="mono">30</span>s)</button>
         <button type="button" class="tv-btn" id="fullscreenBtn">⛶ Fullscreen</button>
         <div class="tv-clock" id="liveClock">--:--:-- WIB</div>
@@ -50,11 +54,16 @@
 </header>
 
 <main class="tv-main">
+    <div id="aisToast" class="tv-ais-toast" role="status" aria-live="polite">
+        <span id="aisToastMsg"></span>
+        <button type="button" class="ais-mini-btn" id="closeAisToastBtn">Tutup</button>
+    </div>
+
     <!-- Expanded Maritime Route Map (Left) + Compact KPI Strip & Vessel Inspector (Right) -->
     <section class="tv-map-section">
         <div class="tv-panel tv-map-panel">
             <div class="tv-panel-head">
-                <h2 class="tv-panel-title">Peta Jalur Pelayaran Asia – Indonesia (Live Progress)</h2>
+                <h2 class="tv-panel-title">Peta Jalur Pelayaran Asia – Indonesia <span id="mapAisSummary" class="mono" style="font-size:11px; color:#6ee7b7; font-weight:700; margin-left:6px;"></span></h2>
                 <div class="tv-legend">
                     <span><i class="legend-dot" style="background:#4f6ef7; border:1.5px solid #fff;"></i>Port Origin / Hub</span>
                     <span><i class="legend-dot" style="background:#10b981; border:1.5px solid #fff;"></i>POD Indonesia</span>
@@ -157,6 +166,8 @@
 <script>
 (function () {
     const feedUrl = "{{ route('api.monitoring.feed', [], false) }}";
+    const syncAisAllUrl = "{{ route('monitoring.sync-ais', [], false) }}";
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     let state = @json($payload);
     let selectedShipmentId = state.shipments.length ? state.shipments[0].id : null;
     let countdown = 30;
@@ -640,8 +651,14 @@
             const data = tracksById.get(item.id);
             if (!data) return;
 
-            const isSailing = ['departed', 'in_transit', 'transshipment'].includes(item.status);
-            let [lat, lng] = data.slice.point;
+            const hasAis = Boolean(item.ais && item.ais.lat != null && item.ais.lng != null);
+            const aisSog = hasAis && item.ais.sog != null ? Number(item.ais.sog) : null;
+            const isSailing = ['departed', 'in_transit', 'transshipment'].includes(item.status)
+                || (aisSog !== null && aisSog > 0.5);
+
+            let [lat, lng] = hasAis
+                ? [Number(item.ais.lat), Number(item.ais.lng)]
+                : data.slice.point;
             let ptPx = map.latLngToContainerPoint([lat, lng]);
 
             const isTooClosePx = (cand) => placedPixels.some(p => {
@@ -679,7 +696,8 @@
             const color = toneColor(item);
             const isSel = item.id === selectedShipmentId;
             const showPulse = isSel || item.is_delayed;
-            const bearingDeg = Number((data.slice.bearingDeg ?? 0).toFixed(1));
+            const aisBearing = hasAis ? (item.ais.cog ?? item.ais.heading) : null;
+            const bearingDeg = Number((aisBearing != null ? aisBearing : (data.slice.bearingDeg ?? 0)).toFixed(1));
             const arrowGlow = isSel
                 ? `drop-shadow(0 0 7px ${color}) drop-shadow(0 2px 5px rgba(0,0,0,0.85))`
                 : `drop-shadow(0 2px 4px rgba(0,0,0,0.8))`;
@@ -715,7 +733,7 @@
                 <div class="vessel-beacon ${isSailing ? 'sailing' : ''} ${isSel ? 'selected' : ''}">
                     ${showPulse ? `<span class="vessel-pulse" style="background:${color};"></span>` : ''}
                     ${markerInner}
-                    ${isSel ? `<span class="vessel-tag ${tagPosClass}" style="color:${color};">${escHtml(item.shipment_code)}</span>` : ''}
+                    ${isSel ? `<span class="vessel-tag ${tagPosClass}" style="color:${color};">${escHtml(item.shipment_code)}${hasAis ? ' · AIS' : ''}</span>` : ''}
                 </div>
             `;
 
@@ -731,6 +749,10 @@
                 zIndexOffset: isSel ? 1000 : (isSailing ? 700 : (item.is_delayed ? 500 : 100)),
             });
 
+            const aisTooltipLine = hasAis
+                ? `<div class="mono" style="color:#6ee7b7; font-size:10px; font-weight:700; margin-top:2px;">● LIVE AIS · ${Number(item.ais.lat).toFixed(4)}°, ${Number(item.ais.lng).toFixed(4)}°${aisSog !== null ? ` · ${aisSog.toFixed(1)} kn` : ''}${aisBearing != null ? ` · ${bearingDeg}°` : ''}</div>`
+                : `<div style="color:#94a3b8; font-size:10px; margin-top:2px;">Estimasi Jadwal (belum sync AIS)</div>`;
+
             const delayInfo = item.is_delayed
                 ? `<div style="color:#fca5a5; font-weight:700; margin-top:2px;">⚠ DELAY +${item.delay_days} HARI</div>`
                 : '';
@@ -740,6 +762,7 @@
                 `<div style="font-weight:700; color:#fff;">${escHtml(item.vessel_name)} <span style="color:#94a3b8; font-weight:500;">${escHtml(item.voyage_number)}</span></div>` +
                 `<div class="mono" style="color:#67e8f9; font-size:10.5px;">${escHtml(item.route_chain)}</div>` +
                 `<div style="color:#cbd5e1; font-size:10.5px; margin-top:2px;">${escHtml(item.status_label)} · <strong>${item.progress}%</strong></div>` +
+                aisTooltipLine +
                 delayInfo,
                 {
                     direction: 'top',
@@ -772,48 +795,88 @@
         link.style.display = 'inline-flex';
         link.href = item.detail_url;
 
+        const hasAis = Boolean(item.ais && item.ais.lat != null && item.ais.lng != null);
         const delayBanner = item.is_delayed
             ? `<div style="background:rgba(239,68,68,0.16); border:1px solid rgba(239,68,68,0.35); color:#fecaca; padding:8px 10px; border-radius:8px; font-size:12px;">
-                    <strong>DELAY +${item.delay_days} HARI:</strong> ${item.delay_reason || 'Keterlambatan jadwal terdeteksi.'}
+                    <strong>DELAY +${item.delay_days} HARI:</strong> ${escHtml(item.delay_reason || 'Keterlambatan jadwal terdeteksi.')}
                </div>`
             : '';
+
+        const vfBtn = item.vesselfinder_url
+            ? `<a href="${escHtml(item.vesselfinder_url)}" target="_blank" rel="noopener" class="ais-mini-btn">VesselFinder ↗</a>`
+            : '';
+
+        const aisBar = hasAis
+            ? `<div class="ais-telemetry-bar">
+                    <div class="ais-telemetry-top">
+                        <span class="tv-badge emerald">● LIVE AIS${item.vessel_imo ? ` · IMO ${escHtml(item.vessel_imo)}` : ''}</span>
+                        <div class="ais-telemetry-actions">
+                            <button type="button" class="ais-mini-btn primary" id="focusSyncAisBtn">↻ Sync AIS</button>
+                            ${vfBtn}
+                        </div>
+                    </div>
+                    <div class="mono" style="font-size:11.5px; color:#e2e8f0; display:flex; gap:10px; flex-wrap:wrap;">
+                        <span>${Number(item.ais.lat).toFixed(4)}°, ${Number(item.ais.lng).toFixed(4)}°</span>
+                        <span>${item.ais.sog != null ? `${Number(item.ais.sog).toFixed(1)} kn` : '-'}</span>
+                        <span>COG ${item.ais.cog != null ? `${Number(item.ais.cog).toFixed(1)}°` : '-'}</span>
+                        ${item.ais.destination ? `<span>→ ${escHtml(item.ais.destination)}</span>` : ''}
+                    </div>
+                    <div style="font-size:10.5px; color:var(--tv-ink-sub);">
+                        Sinyal: ${escHtml(item.ais.position_at_formatted || '-')} (${escHtml(item.ais.position_age || '-')})
+                    </div>
+               </div>`
+            : `<div class="ais-telemetry-bar estimated">
+                    <div class="ais-telemetry-top">
+                        <span class="tv-badge slate">ESTIMASI JADWAL${item.vessel_imo ? ` · IMO ${escHtml(item.vessel_imo)}` : ''}</span>
+                        <div class="ais-telemetry-actions">
+                            <button type="button" class="ais-mini-btn primary" id="focusSyncAisBtn">● Tarik AIS</button>
+                            ${vfBtn}
+                        </div>
+                    </div>
+                    <div style="font-size:11px; color:var(--tv-ink-sub);">
+                        ${item.vessel_imo
+                            ? 'Klik Tarik AIS untuk mengambil koordinat GPS & haluan aktual dari VesselAPI.com (1 API call).'
+                            : 'Isi 7 digit IMO kapal pada Edit Booking / Detail untuk mengaktifkan posisi AIS aktual.'}
+                    </div>
+               </div>`;
 
         box.innerHTML = `
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
                 <div>
-                    <div class="mono" style="font-size:15px; font-weight:800; color:#22d3ee;">${item.shipment_code}</div>
-                    <div style="font-size:14px; font-weight:700; color:#fff;">${item.vessel_name} <span style="color:var(--tv-ink-sub); font-weight:500;">${item.voyage_number}</span></div>
+                    <div class="mono" style="font-size:15px; font-weight:800; color:#22d3ee;">${escHtml(item.shipment_code)}</div>
+                    <div style="font-size:14px; font-weight:700; color:#fff;">${escHtml(item.vessel_name)} <span style="color:var(--tv-ink-sub); font-weight:500;">${escHtml(item.voyage_number)}</span></div>
                 </div>
-                <span class="tv-badge ${statusBadgeClass(item)}">${item.status_label}</span>
+                <span class="tv-badge ${statusBadgeClass(item)}">${escHtml(item.status_label)}</span>
             </div>
             ${delayBanner}
+            ${aisBar}
             <div class="focus-kv">
                 <div class="focus-box">
                     <div class="focus-box-label">Jalur Rute</div>
-                    <div class="focus-box-val mono">${item.route_chain}</div>
+                    <div class="focus-box-val mono">${escHtml(item.route_chain)}</div>
                 </div>
                 <div class="focus-box">
                     <div class="focus-box-label">Kontainer / Booking</div>
-                    <div class="focus-box-val mono">${item.container_spec} · ${item.booking_number}</div>
+                    <div class="focus-box-val mono">${escHtml(item.container_spec)} · ${escHtml(item.booking_number)}</div>
                     ${item.container_number && item.container_number !== 'TBA'
-                        ? `<div class="mono" style="font-size:10.5px; color:var(--tv-ink-sub); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${item.container_number}">${item.container_number}</div>`
+                        ? `<div class="mono" style="font-size:10.5px; color:var(--tv-ink-sub); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(item.container_number)}">${escHtml(item.container_number)}</div>`
                         : ''}
                 </div>
                 <div class="focus-box">
                     <div class="focus-box-label">${item.atd_formatted ? 'ATD Aktual' : 'ETD Origin'}</div>
-                    <div class="focus-box-val mono">${item.atd_formatted || item.etd_formatted}</div>
+                    <div class="focus-box-val mono">${escHtml(item.atd_formatted || item.etd_formatted)}</div>
                 </div>
                 <div class="focus-box">
                     <div class="focus-box-label">${item.ata_formatted ? 'ATA POD' : (item.revised_eta_formatted ? 'Revised ETA' : 'ETA POD')}</div>
-                    <div class="focus-box-val mono" style="${item.revised_eta_formatted ? 'color:#fca5a5;' : ''}">${item.ata_formatted || item.revised_eta_formatted || item.eta_formatted}</div>
+                    <div class="focus-box-val mono" style="${item.revised_eta_formatted ? 'color:#fca5a5;' : ''}">${escHtml(item.ata_formatted || item.revised_eta_formatted || item.eta_formatted)}</div>
                 </div>
                 <div class="focus-box">
                     <div class="focus-box-label">Part Manifest</div>
-                    <div class="focus-box-val">${item.parts_count} Part (${item.parts_preview.join(', ') || 'Draft'})</div>
+                    <div class="focus-box-val">${item.parts_count} Part (${escHtml(item.parts_preview.join(', ') || 'Draft')})</div>
                 </div>
                 <div class="focus-box">
                     <div class="focus-box-label">Free Storage</div>
-                    <div class="focus-box-val"><span class="tv-badge ${fsBadgeClass(item.free_storage_badge.tone)}">${item.free_storage_badge.label}</span></div>
+                    <div class="focus-box-val"><span class="tv-badge ${fsBadgeClass(item.free_storage_badge.tone)}">${escHtml(item.free_storage_badge.label)}</span></div>
                 </div>
             </div>
             <div>
@@ -826,6 +889,8 @@
                 </div>
             </div>
         `;
+
+        document.getElementById('focusSyncAisBtn')?.addEventListener('click', () => syncAisSingle(item));
     }
 
     function renderTable() {
@@ -843,41 +908,45 @@
                 item.is_delayed ? 'delayed-row' : '',
             ].join(' ');
             const etaDisplay = item.ata_formatted
-                ? `<span style="color:#34d399;">ATA ${item.ata_formatted}</span>`
+                ? `<span style="color:#34d399;">ATA ${escHtml(item.ata_formatted)}</span>`
                 : (item.revised_eta_formatted
-                    ? `<div style="color:#fca5a5; font-weight:700;">REV ${item.revised_eta_formatted}</div><div style="color:var(--tv-ink-sub); font-size:11px; text-decoration:line-through;">ETA ${item.eta_formatted}</div>`
-                    : `<span>ETA ${item.eta_formatted}</span>`);
+                    ? `<div style="color:#fca5a5; font-weight:700;">REV ${escHtml(item.revised_eta_formatted)}</div><div style="color:var(--tv-ink-sub); font-size:11px; text-decoration:line-through;">ETA ${escHtml(item.eta_formatted)}</div>`
+                    : `<span>ETA ${escHtml(item.eta_formatted)}</span>`);
+
+            const aisChip = item.position_mode === 'ais'
+                ? `<span class="tv-badge emerald" style="font-size:10px; padding:1px 6px; margin-left:4px;">LIVE AIS</span>`
+                : '';
 
             return `
                 <tr class="${trClass}" data-id="${item.id}">
                     <td>
-                        <div class="mono" style="font-weight:800; color:#ffffff;">${item.shipment_code}</div>
-                        <div class="mono" style="font-size:11.5px; color:var(--tv-ink-sub);">${item.booking_number}</div>
+                        <div class="mono" style="font-weight:800; color:#ffffff;">${escHtml(item.shipment_code)}</div>
+                        <div class="mono" style="font-size:11.5px; color:var(--tv-ink-sub);">${escHtml(item.booking_number)}</div>
                     </td>
                     <td>
-                        <div style="font-weight:700; color:#fff;">${item.vessel_name}</div>
-                        <div style="font-size:11.5px; color:var(--tv-ink-sub);">${item.carrier} · ${item.voyage_number}</div>
+                        <div style="font-weight:700; color:#fff;">${escHtml(item.vessel_name)}${aisChip}</div>
+                        <div style="font-size:11.5px; color:var(--tv-ink-sub);">${escHtml(item.carrier)} · ${escHtml(item.voyage_number)}${item.vessel_imo ? ` · IMO ${escHtml(item.vessel_imo)}` : ''}</div>
                     </td>
                     <td class="mono" style="font-size:12px;">
-                        <div style="font-weight:700;">${item.container_spec}</div>
-                        <div style="font-size:11px; color:var(--tv-ink-sub); max-width:165px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${item.container_number}">${item.container_number}</div>
+                        <div style="font-weight:700;">${escHtml(item.container_spec)}</div>
+                        <div style="font-size:11px; color:var(--tv-ink-sub); max-width:165px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(item.container_number)}">${escHtml(item.container_number)}</div>
                     </td>
-                    <td class="mono" style="font-weight:700; color:#67e8f9; font-size:12px;">${item.route_chain}</td>
+                    <td class="mono" style="font-weight:700; color:#67e8f9; font-size:12px;">${escHtml(item.route_chain)}</td>
                     <td class="mono" style="font-size:12px; white-space:nowrap;">
-                        ${item.atd_formatted ? `<span style="color:#67e8f9;">ATD ${item.atd_formatted}</span>` : `ETD ${item.etd_formatted}`}
+                        ${item.atd_formatted ? `<span style="color:#67e8f9;">ATD ${escHtml(item.atd_formatted)}</span>` : `ETD ${escHtml(item.etd_formatted)}`}
                     </td>
                     <td class="mono" style="font-size:12px; white-space:nowrap;">${etaDisplay}</td>
                     <td style="font-size:12px;">
                         <div style="font-weight:700;">${item.parts_count} Part</div>
-                        <div class="mono" style="font-size:11px; color:var(--tv-ink-sub);">${item.parts_preview.slice(0, 2).join(', ') || 'Draft'}</div>
+                        <div class="mono" style="font-size:11px; color:var(--tv-ink-sub);">${escHtml(item.parts_preview.slice(0, 2).join(', ') || 'Draft')}</div>
                     </td>
                     <td>
-                        <span class="tv-badge ${fsBadgeClass(item.free_storage_badge.tone)}">${item.free_storage_badge.label}</span>
-                        ${item.free_storage_end ? `<div class="mono" style="font-size:11px; color:var(--tv-ink-sub); margin-top:2px;">s/d ${item.free_storage_end}</div>` : ''}
+                        <span class="tv-badge ${fsBadgeClass(item.free_storage_badge.tone)}">${escHtml(item.free_storage_badge.label)}</span>
+                        ${item.free_storage_end ? `<div class="mono" style="font-size:11px; color:var(--tv-ink-sub); margin-top:2px;">s/d ${escHtml(item.free_storage_end)}</div>` : ''}
                     </td>
                     <td>
                         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                            <span class="tv-badge ${statusBadgeClass(item)}">${item.status_short}</span>
+                            <span class="tv-badge ${statusBadgeClass(item)}">${escHtml(item.status_short)}</span>
                             ${item.is_delayed ? `<span class="tv-badge red">DELAY +${item.delay_days}H</span>` : ''}
                         </div>
                         <div class="tv-progress">
@@ -909,6 +978,16 @@
         document.getElementById('kpiFreeStorage').textContent = state.kpis.free_storage_urgent;
         document.getElementById('lastUpdatedText').textContent = `Update: ${state.generated_at}`;
 
+        const aisSummaryEl = document.getElementById('mapAisSummary');
+        if (aisSummaryEl && state.ais_status) {
+            const liveCount = state.ais_status.live_count || 0;
+            const quotaText = state.ais_status.remaining_quota ? ` · Kuota ${state.ais_status.remaining_quota}` : '';
+            aisSummaryEl.textContent = liveCount > 0
+                ? `(● ${liveCount} Live AIS${quotaText})`
+                : `(Estimasi Jadwal${quotaText})`;
+            aisSummaryEl.style.color = liveCount > 0 ? '#6ee7b7' : '#94a3b8';
+        }
+
         const badge = document.getElementById('tickerBadge');
         const badgeText = document.getElementById('tickerBadgeText');
         const track = document.getElementById('tickerItems');
@@ -925,14 +1004,22 @@
         badgeText.textContent = `ALERT JADWAL (${state.alerts.length})`;
         const html = state.alerts.map(a => `
             <span class="ticker-item">
-                <span class="tv-badge ${a.severity === 'critical' ? 'red' : 'amber'}">${a.type_label.toUpperCase()}</span>
-                <strong class="mono">${a.shipment_code || ''}</strong>
-                <span>${a.title} — ${a.message}</span>
+                <span class="tv-badge ${a.severity === 'critical' ? 'red' : 'amber'}">${escHtml(a.type_label.toUpperCase())}</span>
+                <strong class="mono">${escHtml(a.shipment_code || '')}</strong>
+                <span>${escHtml(a.title)} — ${escHtml(a.message)}</span>
             </span>
         `).join('');
         // Duplicate for seamless marquee loop
         track.innerHTML = html + html;
         track.style.animation = '';
+    }
+
+    function showAisToast(message, isOk) {
+        const toast = document.getElementById('aisToast');
+        const msg = document.getElementById('aisToastMsg');
+        if (!toast || !msg) return;
+        msg.textContent = message;
+        toast.className = `tv-ais-toast show ${isOk ? 'ok' : 'warn'}`;
     }
 
     function renderAll() {
@@ -964,6 +1051,78 @@
         }
     }
 
+    async function syncAisBatch() {
+        const btn = document.getElementById('syncAisBtn');
+        if (!btn) return;
+        btn.disabled = true;
+        btn.textContent = '⏳ Sync AIS...';
+
+        const dest = document.getElementById('filterDestination').value;
+        const filter = document.getElementById('filterStatus').value;
+        const params = new URLSearchParams();
+        if (dest) params.set('destination', dest);
+        if (filter) params.set('filter', filter);
+        const url = params.toString() ? `${syncAisAllUrl}?${params.toString()}` : syncAisAllUrl;
+
+        try {
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({ force: true }),
+            });
+            const data = await res.json();
+            if (data.payload) {
+                state = data.payload;
+                renderAll();
+            }
+            showAisToast(data.message || 'Sinkronisasi AIS selesai.', Boolean(data.ok));
+        } catch (err) {
+            showAisToast('Gagal menghubungi endpoint Sync AIS.', false);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '● Sync AIS';
+        }
+    }
+
+    async function syncAisSingle(item) {
+        if (!item?.sync_ais_url) return;
+        const btn = document.getElementById('focusSyncAisBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Sync...';
+        }
+
+        try {
+            const res = await fetch(item.sync_ais_url, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({}),
+            });
+            const data = await res.json();
+            showAisToast(data.message || 'Sinkronisasi AIS kapal selesai.', Boolean(data.ok));
+            if (data.ok) {
+                await fetchFeed();
+                const pos = vesselPositionsById.get(item.id);
+                if (map && pos) {
+                    map.panTo(pos, { animate: true, duration: 0.45 });
+                }
+            }
+        } catch (err) {
+            showAisToast('Gagal menarik posisi AIS kapal.', false);
+        } finally {
+            const latestBtn = document.getElementById('focusSyncAisBtn');
+            if (latestBtn) latestBtn.disabled = false;
+        }
+    }
+
     function updateClock() {
         const now = new Date();
         const text = now.toLocaleTimeString('id-ID', {
@@ -979,6 +1138,10 @@
     document.getElementById('filterDestination').addEventListener('change', fetchFeed);
     document.getElementById('filterStatus').addEventListener('change', fetchFeed);
     document.getElementById('refreshNowBtn').addEventListener('click', fetchFeed);
+    document.getElementById('syncAisBtn')?.addEventListener('click', syncAisBatch);
+    document.getElementById('closeAisToastBtn')?.addEventListener('click', () => {
+        document.getElementById('aisToast')?.classList.remove('show');
+    });
     document.getElementById('fullscreenBtn').addEventListener('click', () => {
         if (!document.fullscreenElement) {
             document.documentElement.requestFullscreen?.();

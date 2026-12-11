@@ -52,6 +52,7 @@ class DatabaseSeeder extends Seeder
             ['name' => 'MV CMA CGM Marco Polo', 'imo_number' => 'IMO9454436', 'carrier' => 'CMA CGM', 'flag' => 'United Kingdom', 'capacity_teu' => 16020],
             ['name' => 'MV SITC Osaka', 'imo_number' => 'IMO9701451', 'carrier' => 'SITC Container Lines', 'flag' => 'Hong Kong', 'capacity_teu' => 1808],
             ['name' => 'MV Meratus Jayakarta', 'imo_number' => 'IMO9398216', 'carrier' => 'Meratus Line', 'flag' => 'Indonesia', 'capacity_teu' => 2556],
+            ['name' => 'WAN HAI 352', 'imo_number' => 'IMO9553995', 'carrier' => 'Wan Hai Lines', 'flag' => 'Singapore', 'capacity_teu' => 3055],
         ];
 
         $vessels = [];

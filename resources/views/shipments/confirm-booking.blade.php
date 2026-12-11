@@ -102,9 +102,9 @@
                     <select name="vessel_id" id="vessel_id" class="form-select">
                         <option value="">-- Pilih Master Vessel --</option>
                         @foreach($vessels as $v)
-                            <option value="{{ $v->id }}" data-name="{{ $v->name }}" data-carrier="{{ $v->carrier }}"
+                            <option value="{{ $v->id }}" data-name="{{ $v->name }}" data-carrier="{{ $v->carrier }}" data-imo="{{ $v->imo_number }}" data-mmsi="{{ $v->mmsi }}"
                                     {{ old('vessel_id', $shipment->vessel_id) == $v->id ? 'selected' : '' }}>
-                                {{ $v->name }} ({{ $v->carrier }})
+                                {{ $v->name }} ({{ $v->carrier }}){{ $v->imo_number ? ' · ' . $v->imo_number : '' }}
                             </option>
                         @endforeach
                     </select>
@@ -120,6 +120,26 @@
                     <label class="form-label" for="voyage_number">Nomor Voyage <span class="req">*</span></label>
                     <input type="text" name="voyage_number" id="voyage_number" class="form-control mono" required
                            value="{{ old('voyage_number', $shipment->voyage_number) }}" placeholder="Contoh: S049 / V.2615S">
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="vessel_imo">IMO Number (Live AIS)</label>
+                    <input type="text" name="vessel_imo" id="vessel_imo" class="form-control mono"
+                           value="{{ old('vessel_imo', $shipment->vessel_imo ?: $shipment->vessel?->imo_number) }}" placeholder="Contoh: 9553995 / IMO9553995">
+                    <span class="form-hint">7 digit IMO untuk tarik posisi aktual kapal via VesselAPI.com.</span>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="vessel_mmsi">MMSI (Opsional)</label>
+                    <input type="text" name="vessel_mmsi" id="vessel_mmsi" class="form-control mono"
+                           value="{{ old('vessel_mmsi', $shipment->vessel_mmsi ?: $shipment->vessel?->mmsi) }}" placeholder="9 digit MMSI (auto dari AIS)">
+                </div>
+
+                <div class="form-field" style="justify-content:center;">
+                    <span class="kv-label">Integrasi Live AIS</span>
+                    <div class="form-hint" style="margin-top:4px; line-height:1.45;">
+                        Setelah IMO diisi, Anda bisa menarik koordinat GPS, kecepatan (knot), dan arah haluan aktual kapal langsung dari <strong>VesselAPI.com</strong>.
+                    </div>
                 </div>
             </div>
 
@@ -449,6 +469,14 @@
         if (opt && opt.value) {
             document.getElementById('vessel_name').value = opt.dataset.name || '';
             document.getElementById('carrier').value = opt.dataset.carrier || '';
+            const imoEl = document.getElementById('vessel_imo');
+            const mmsiEl = document.getElementById('vessel_mmsi');
+            if (imoEl && opt.dataset.imo) {
+                imoEl.value = opt.dataset.imo;
+            }
+            if (mmsiEl && opt.dataset.mmsi) {
+                mmsiEl.value = opt.dataset.mmsi;
+            }
         }
     });
 

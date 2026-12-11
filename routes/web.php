@@ -34,6 +34,7 @@ Route::prefix('shipments')->name('shipments.')->group(function () {
     Route::post('/{shipment}/status', [ShipmentController::class, 'updateStatus'])->name('status.update');
     Route::post('/{shipment}/legs/{leg}', [ShipmentController::class, 'updateLeg'])->name('legs.update');
     Route::post('/{shipment}/auto-sync', [ShipmentController::class, 'autoSync'])->name('auto-sync');
+    Route::post('/{shipment}/sync-ais', [ShipmentController::class, 'syncAis'])->name('sync-ais');
 });
 
 // Step 5: Shipment Journey History & Audit Logs
@@ -49,6 +50,7 @@ Route::prefix('alerts')->name('alerts.')->group(function () {
 
 // Step 7: Dedicated Vessel Monitoring Display (TV / Control Room Mode)
 Route::get('/monitoring', [MonitoringController::class, 'index'])->name('monitoring.display');
+Route::post('/monitoring/sync-ais', [MonitoringController::class, 'syncAisAll'])->name('monitoring.sync-ais');
 
 // Master Data (Parts, Vessels, Ports, Auto-Route Templates)
 Route::prefix('master')->name('master.')->group(function () {

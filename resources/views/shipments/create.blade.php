@@ -34,30 +34,38 @@
                         <option value="{{ $v->id }}"
                                 data-name="{{ $v->name }}"
                                 data-carrier="{{ $v->carrier }}"
+                                data-imo="{{ $v->imo_number }}"
                                 {{ old('vessel_id') == $v->id ? 'selected' : '' }}>
-                            {{ $v->name }} ({{ $v->carrier }})
+                            {{ $v->name }} ({{ $v->carrier }}){{ $v->imo_number ? ' · ' . $v->imo_number : '' }}
                         </option>
                     @endforeach
                 </select>
-                <span class="form-hint">Memilih vessel otomatis mengisi nama kapal &amp; shipping line.</span>
+                <span class="form-hint">Memilih vessel otomatis mengisi nama kapal, shipping line &amp; IMO.</span>
             </div>
 
             <div class="form-field">
                 <label class="form-label" for="vessel_name">Nama Vessel / Kapal</label>
                 <input type="text" name="vessel_name" id="vessel_name" class="form-control"
-                       value="{{ old('vessel_name') }}" placeholder="Contoh: MV ONE Apus (atau TBA Vessel)">
+                       value="{{ old('vessel_name') }}" placeholder="Contoh: WAN HAI 352 atau MV ONE Apus">
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="vessel_imo">IMO Number Kapal (Opsional — untuk Live AIS)</label>
+                <input type="text" name="vessel_imo" id="vessel_imo" class="form-control mono"
+                       value="{{ old('vessel_imo') }}" placeholder="Contoh: 9553995 atau IMO9553995">
+                <span class="form-hint">7 digit IMO untuk lacak posisi aktual via VesselAPI.com / VesselFinder.</span>
             </div>
 
             <div class="form-field">
                 <label class="form-label" for="carrier">Shipping Line / Carrier</label>
                 <input type="text" name="carrier" id="carrier" class="form-control"
-                       value="{{ old('carrier') }}" placeholder="Contoh: ONE, Maersk Line, Evergreen Line">
+                       value="{{ old('carrier') }}" placeholder="Contoh: Wan Hai Lines, ONE, Maersk Line">
             </div>
 
             <div class="form-field">
                 <label class="form-label" for="voyage_number">Nomor Voyage (Perkiraan)</label>
                 <input type="text" name="voyage_number" id="voyage_number" class="form-control mono"
-                       value="{{ old('voyage_number') }}" placeholder="Contoh: V.2618S">
+                       value="{{ old('voyage_number') }}" placeholder="Contoh: S049 / V.2618S">
             </div>
 
             @php
@@ -172,6 +180,10 @@
         if (opt && opt.value) {
             document.getElementById('vessel_name').value = opt.dataset.name || '';
             document.getElementById('carrier').value = opt.dataset.carrier || '';
+            const imoEl = document.getElementById('vessel_imo');
+            if (imoEl && opt.dataset.imo) {
+                imoEl.value = opt.dataset.imo;
+            }
         }
     });
 

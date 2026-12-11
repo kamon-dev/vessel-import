@@ -6,7 +6,9 @@ use App\Models\Port;
 use App\Models\Shipment;
 use App\Models\ShipmentAlert;
 use App\Services\RouteSuggestionService;
+use App\Services\VesselApiService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -14,6 +16,7 @@ class MonitoringController extends Controller
 {
     public function __construct(
         protected RouteSuggestionService $routeSuggest,
+        protected VesselApiService $vesselApi,
     ) {}
 
     /**
@@ -38,6 +41,27 @@ class MonitoringController extends Controller
     public function feed(Request $request): JsonResponse
     {
         return response()->json($this->buildMonitoringPayload($request));
+    }
+
+    /**
+     * Trigger quota-saving batch AIS position sync via VesselAPI.com for active shipments.
+     */
+    public function syncAisAll(Request $request): JsonResponse|RedirectResponse
+    {
+        $result = $this->vesselApi->syncActiveShipments(force: $request->boolean('force', true));
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => $result['ok'],
+                'status' => $result['status'] ?? null,
+                'message' => $result['message'] ?? '',
+                'api_calls' => $result['api_calls'] ?? 0,
+                'remaining_quota' => $result['remaining_quota'] ?? $this->vesselApi->getLastRateLimitRemaining(),
+                'payload' => $this->buildMonitoringPayload($request),
+            ], $result['ok'] ? 200 : 422);
+        }
+
+        return back()->with($result['ok'] ? 'success' : 'error', $result['message'] ?? 'Sinkronisasi AIS selesai.');
     }
 
     /**
@@ -67,6 +91,7 @@ class MonitoringController extends Controller
     protected function buildMonitoringPayload(Request $request): array
     {
         $query = Shipment::with([
+            'vessel',
             'originPort',
             'destinationPort',
             'containers',
@@ -114,6 +139,7 @@ class MonitoringController extends Controller
 
         $items = $shipments->map(function (Shipment $s) {
             $freeBadge = $s->freeStorageBadge();
+            $ais = $s->resolvedAisPosition();
             $waypoints = [];
 
             if ($s->legs->isNotEmpty()) {
@@ -159,7 +185,11 @@ class MonitoringController extends Controller
                 'id' => $s->id,
                 'shipment_code' => $s->shipment_code,
                 'detail_url' => route('shipments.show', $s),
+                'sync_ais_url' => route('shipments.sync-ais', $s, false),
                 'vessel_name' => $s->display_vessel_name,
+                'vessel_imo' => $s->effective_imo,
+                'vessel_mmsi' => $s->effective_mmsi,
+                'vesselfinder_url' => $s->vessel_finder_url,
                 'voyage_number' => $s->voyage_number ?? '-',
                 'carrier' => $s->carrier ?? '-',
                 'booking_number' => $s->booking_number ?? 'TBA',
@@ -183,6 +213,8 @@ class MonitoringController extends Controller
                 'status_short' => $s->status_short,
                 'status_tone' => $s->status_tone,
                 'progress' => $s->voyage_progress,
+                'position_mode' => $ais !== null ? 'ais' : 'estimated',
+                'ais' => $ais,
                 'is_delayed' => (bool) $s->is_delayed,
                 'delay_days' => (int) $s->delay_days,
                 'delay_reason' => $s->delay_reason,
@@ -214,8 +246,17 @@ class MonitoringController extends Controller
             })->count(),
         ];
 
+        $aisStatus = [
+            'configured' => $this->vesselApi->isConfigured(),
+            'provider' => 'VesselAPI.com',
+            'remaining_quota' => $this->vesselApi->getLastRateLimitRemaining(),
+            'live_count' => $items->where('position_mode', 'ais')->count(),
+            'tracked_imo_count' => $items->filter(fn (array $item): bool => ! empty($item['vessel_imo']))->count(),
+        ];
+
         return [
             'generated_at' => now()->format('d M Y H:i:s').' WIB',
+            'ais_status' => $aisStatus,
             'kpis' => $kpis,
             'ports' => $ports,
             'shipments' => $items,

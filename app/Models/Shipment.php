@@ -114,6 +114,8 @@ class Shipment extends Model
         'shipment_code',
         'vessel_id',
         'vessel_name',
+        'vessel_imo',
+        'vessel_mmsi',
         'voyage_number',
         'carrier',
         'container_type',
@@ -135,6 +137,17 @@ class Shipment extends Model
         'eta_destination',
         'revised_eta_destination',
         'ata_destination',
+        'ais_lat',
+        'ais_lng',
+        'ais_cog',
+        'ais_sog',
+        'ais_heading',
+        'ais_nav_status',
+        'ais_destination',
+        'ais_eta',
+        'ais_position_at',
+        'ais_synced_at',
+        'ais_source',
         'status',
         'auto_status_enabled',
         'is_delayed',
@@ -160,6 +173,15 @@ class Shipment extends Model
             'eta_destination' => 'datetime',
             'revised_eta_destination' => 'datetime',
             'ata_destination' => 'datetime',
+            'ais_lat' => 'float',
+            'ais_lng' => 'float',
+            'ais_cog' => 'float',
+            'ais_sog' => 'float',
+            'ais_heading' => 'integer',
+            'ais_nav_status' => 'integer',
+            'ais_eta' => 'datetime',
+            'ais_position_at' => 'datetime',
+            'ais_synced_at' => 'datetime',
             'auto_status_enabled' => 'boolean',
             'is_delayed' => 'boolean',
             'delay_days' => 'integer',
@@ -244,6 +266,85 @@ class Shipment extends Model
     public function getDisplayVesselNameAttribute(): string
     {
         return $this->vessel_name ?: ($this->vessel?->name ?? 'TBA Vessel');
+    }
+
+    public function getEffectiveImoAttribute(): ?string
+    {
+        return Vessel::normalizeImo($this->vessel_imo)
+            ?? Vessel::normalizeImo($this->vessel?->imo_number);
+    }
+
+    public function getEffectiveMmsiAttribute(): ?string
+    {
+        return Vessel::normalizeMmsi($this->vessel_mmsi)
+            ?? Vessel::normalizeMmsi($this->vessel?->mmsi);
+    }
+
+    public function getVesselFinderUrlAttribute(): ?string
+    {
+        if ($imo = $this->effective_imo) {
+            return "https://www.vesselfinder.com/?imo={$imo}";
+        }
+
+        if ($mmsi = $this->effective_mmsi) {
+            return "https://www.vesselfinder.com/?mmsi={$mmsi}";
+        }
+
+        return null;
+    }
+
+    /**
+     * Resolve latest AIS position from shipment fields or linked Master Vessel record.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function resolvedAisPosition(): ?array
+    {
+        $hasShipmentAis = $this->ais_lat !== null && $this->ais_lng !== null;
+        $vessel = $this->relationLoaded('vessel') ? $this->vessel : $this->vessel()->first();
+        $hasVesselAis = $vessel !== null && $vessel->last_lat !== null && $vessel->last_lng !== null;
+
+        if (! $hasShipmentAis && ! $hasVesselAis) {
+            return null;
+        }
+
+        $useVessel = false;
+        if (! $hasShipmentAis && $hasVesselAis) {
+            $useVessel = true;
+        } elseif ($hasShipmentAis && $hasVesselAis && $vessel->last_position_at && $this->ais_position_at) {
+            $useVessel = $vessel->last_position_at->greaterThan($this->ais_position_at);
+        }
+
+        $lat = $useVessel ? (float) $vessel->last_lat : (float) $this->ais_lat;
+        $lng = $useVessel ? (float) $vessel->last_lng : (float) $this->ais_lng;
+        $cog = $useVessel ? $vessel->last_cog : $this->ais_cog;
+        $sog = $useVessel ? $vessel->last_sog : $this->ais_sog;
+        $heading = $useVessel ? $vessel->last_heading : $this->ais_heading;
+        $navStatus = $useVessel ? $vessel->last_nav_status : $this->ais_nav_status;
+        $destination = $useVessel ? $vessel->ais_destination : ($this->ais_destination ?: $vessel?->ais_destination);
+        $eta = $useVessel ? $vessel->ais_eta : ($this->ais_eta ?: $vessel?->ais_eta);
+        $positionAt = $useVessel ? $vessel->last_position_at : $this->ais_position_at;
+        $syncedAt = $useVessel ? $vessel->ais_synced_at : $this->ais_synced_at;
+        $source = $useVessel ? ($vessel->ais_source ?: 'vesselapi') : ($this->ais_source ?: 'vesselapi');
+
+        return [
+            'lat' => $lat,
+            'lng' => $lng,
+            'cog' => $cog !== null ? (float) $cog : null,
+            'sog' => $sog !== null ? (float) $sog : null,
+            'heading' => $heading !== null ? (int) $heading : null,
+            'nav_status' => $navStatus,
+            'nav_status_label' => Vessel::navStatusLabel($navStatus),
+            'destination' => $destination,
+            'eta_formatted' => $eta?->timezone('Asia/Jakarta')->format('d M Y H:i'),
+            'position_at_iso' => $positionAt?->toIso8601String(),
+            'position_at_formatted' => $positionAt?->timezone('Asia/Jakarta')->format('d M Y H:i').($positionAt ? ' WIB' : ''),
+            'position_age' => $positionAt?->diffForHumans(),
+            'synced_at_formatted' => $syncedAt?->timezone('Asia/Jakarta')->format('d M H:i'),
+            'source' => $source,
+            'imo' => $this->effective_imo,
+            'mmsi' => $this->effective_mmsi,
+        ];
     }
 
     /**

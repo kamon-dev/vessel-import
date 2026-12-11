@@ -114,9 +114,20 @@ class MasterDataController extends Controller
 
     public function storeVessel(Request $request): RedirectResponse
     {
+        $rawImo = Vessel::normalizeImo($request->input('imo_number'));
+        $rawMmsi = Vessel::normalizeMmsi($request->input('mmsi'));
+
+        if ($rawImo) {
+            $request->merge(['imo_number' => 'IMO'.$rawImo]);
+        }
+        if ($rawMmsi) {
+            $request->merge(['mmsi' => $rawMmsi]);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'imo_number' => ['nullable', 'string', 'max:30', 'unique:vessels,imo_number'],
+            'mmsi' => ['nullable', 'string', 'max:20'],
             'carrier' => ['required', 'string', 'max:120'],
             'flag' => ['nullable', 'string', 'max:80'],
             'capacity_teu' => ['nullable', 'integer', 'min:1'],

@@ -40,6 +40,9 @@
         </div>
         <p class="page-subtitle">
             <strong>{{ $shipment->display_vessel_name }}</strong> ({{ $shipment->voyage_number ?: 'Voy TBA' }}) ·
+            @if($shipment->effective_imo)
+                <span class="mono">IMO {{ $shipment->effective_imo }}</span> ·
+            @endif
             {{ $shipment->carrier ?: 'Carrier TBA' }} ·
             <span class="mono">{{ $shipment->route_chain }}</span> ·
             <span class="mono">{{ $shipment->container_summary }}</span> ({{ $shipment->containers->count() ?: $shipment->container_count }} CTRS)
@@ -116,6 +119,7 @@
 {{-- TAB 1: OVERVIEW & MULTI-LEG ROUTE                                     --}}
 {{-- ===================================================================== --}}
 @if($tab === 'overview')
+@php $ais = $shipment->resolvedAisPosition(); @endphp
 <div class="stack-20">
     <section class="card">
         <div class="card-header">
@@ -200,6 +204,83 @@
                     @endif
                 </div>
             @endif
+        </div>
+    </section>
+
+    <!-- Live AIS Actual Vessel Position Card (VesselAPI.com) -->
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <h2 class="card-title">Posisi Aktual Kapal (Live AIS — VesselAPI.com)</h2>
+                    @if($ais)
+                        <span class="badge badge-success"><span class="status-dot"></span>LIVE AIS</span>
+                    @else
+                        <span class="badge badge-neutral">Estimasi Jadwal (Belum Sync AIS)</span>
+                    @endif
+                    @if(!empty($aisConfig['remaining_quota']))
+                        <span class="badge badge-info mono">Sisa Kuota: {{ $aisConfig['remaining_quota'] }} call</span>
+                    @endif
+                </div>
+                <p class="card-subtitle">Tarik koordinat GPS, kecepatan (SOG), arah haluan (COG), dan ETA aktual kapal berdasarkan 7 digit IMO via VesselAPI.com (Free Tier 150 call/bulan).</p>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                @if($shipment->vessel_finder_url)
+                    <a href="{{ $shipment->vessel_finder_url }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+                        Verifikasi di VesselFinder ↗
+                    </a>
+                @endif
+            </div>
+        </div>
+        <div class="card-body">
+            @if($ais)
+                <div class="kv-grid" style="margin-bottom:16px;">
+                    <div class="kv-item">
+                        <span class="kv-label">Koordinat Aktual (GPS AIS)</span>
+                        <span class="kv-value mono" style="color:#047857;">{{ number_format($ais['lat'], 5) }}°, {{ number_format($ais['lng'], 5) }}°</span>
+                        <span style="font-size:11.5px; color:var(--ink-muted);">IMO {{ $ais['imo'] ?: '-' }}{{ $ais['mmsi'] ? ' · MMSI '.$ais['mmsi'] : '' }}</span>
+                    </div>
+                    <div class="kv-item">
+                        <span class="kv-label">Kecepatan &amp; Haluan (SOG / COG)</span>
+                        <span class="kv-value mono">
+                            {{ $ais['sog'] !== null ? number_format($ais['sog'], 1).' kn' : '-' }} ·
+                            {{ $ais['cog'] !== null ? number_format($ais['cog'], 1).'°' : ($ais['heading'] !== null ? $ais['heading'].'°' : '-') }}
+                        </span>
+                        <span style="font-size:11.5px; color:var(--ink-muted);">{{ $ais['nav_status_label'] ?: 'Status AIS normal' }}</span>
+                    </div>
+                    <div class="kv-item">
+                        <span class="kv-label">Destinasi &amp; ETA Laporan Kapal (AIS)</span>
+                        <span class="kv-value mono">{{ $ais['destination'] ?: '-' }}</span>
+                        <span style="font-size:11.5px; color:var(--ink-muted);">ETA AIS: {{ $ais['eta_formatted'] ?: '-' }}</span>
+                    </div>
+                    <div class="kv-item">
+                        <span class="kv-label">Sinyal AIS Terakhir</span>
+                        <span class="kv-value mono">{{ $ais['position_at_formatted'] ?: '-' }}</span>
+                        <span style="font-size:11.5px; color:var(--ink-muted);">{{ $ais['position_age'] ?: '-' }} ({{ strtoupper($ais['source']) }})</span>
+                    </div>
+                </div>
+            @endif
+
+            <form action="{{ route('shipments.sync-ais', $shipment) }}" method="POST" style="display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap; {{ $ais ? 'padding-top:14px; border-top:1px solid var(--border-subtle);' : '' }}">
+                @csrf
+                <div class="form-field" style="min-width:220px; flex:0 1 260px;">
+                    <label class="form-label" for="inline_vessel_imo">IMO Number Kapal (7 digit)</label>
+                    <input type="text" name="vessel_imo" id="inline_vessel_imo" class="form-control mono"
+                           value="{{ $shipment->effective_imo }}" placeholder="Contoh: 9553995">
+                </div>
+                <button type="submit" class="btn btn-primary" id="syncSingleAisBtn">
+                    Tarik Posisi AIS Aktual (1 API Call)
+                </button>
+                @if(empty($aisConfig['configured']))
+                    <span class="form-hint" style="color:#b45309; flex:1; min-width:260px;">
+                        <strong>VESSELAPI_KEY</strong> belum diisi di file <code class="mono">.env</code>. Daftar gratis di <a href="https://vesselapi.com/" target="_blank" rel="noopener">vesselapi.com</a> (150 call/bulan, tanpa kartu kredit) lalu isi <code class="mono">VESSELAPI_KEY=...</code>.
+                    </span>
+                @else
+                    <span class="form-hint" style="flex:1; min-width:240px;">
+                        Menggunakan 1 call endpoint <code class="mono">/v1/vessel/{imo}/position</code> (riwayat 80 jam terakhir + destinasi &amp; ETA AIS).
+                    </span>
+                @endif
+            </form>
         </div>
     </section>
 

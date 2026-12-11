@@ -47,6 +47,7 @@ class ShipmentLog extends Model
             'delay_detected', 'alert_triggered' => ['label' => 'Delay / Alert', 'tone' => 'danger'],
             'alert_resolved' => ['label' => 'Alert Resolved', 'tone' => 'success'],
             'auto_sync' => ['label' => 'Auto-Sync', 'tone' => 'amber'],
+            'ais_synced' => ['label' => 'AIS Live', 'tone' => 'success'],
             default => ['label' => ucfirst(str_replace('_', ' ', $this->event_type)), 'tone' => 'neutral'],
         };
     }

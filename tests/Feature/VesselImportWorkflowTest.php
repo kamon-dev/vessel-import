@@ -9,6 +9,7 @@ use App\Models\ShipmentAlert;
 use App\Models\Vessel;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class VesselImportWorkflowTest extends TestCase
@@ -398,5 +399,149 @@ class VesselImportWorkflowTest extends TestCase
                 'container_spec' => '1x20GP + 2x40HC',
                 'containers_count' => 3,
             ]);
+    }
+
+    public function test_vesselapi_ais_single_and_batch_sync_updates_live_positions(): void
+    {
+        $origin = Port::where('code', 'CNSZX')->firstOrFail();
+        $dest = Port::where('code', 'IDSUB')->firstOrFail();
+        $whVessel = Vessel::where('imo_number', 'IMO9553995')->firstOrFail();
+
+        $shipment = Shipment::create([
+            'shipment_code' => 'SHP-2026-9553',
+            'vessel_id' => $whVessel->id,
+            'vessel_name' => 'WAN HAI 352',
+            'vessel_imo' => 'IMO9553995',
+            'voyage_number' => 'S049',
+            'carrier' => 'Wan Hai Lines',
+            'container_type' => '40HC',
+            'container_count' => 3,
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'route_summary' => 'CNSZX → IDSUB',
+            'etd_origin' => now()->subDays(2),
+            'eta_destination' => now()->addDays(4),
+            'status' => Shipment::STATUS_IN_TRANSIT,
+        ]);
+
+        // 1. Gracefully reports missing VESSELAPI_KEY when not configured
+        config(['services.vesselapi.key' => '']);
+        $this->postJson(route('shipments.sync-ais', $shipment))
+            ->assertUnprocessable()
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('status', 'not_configured');
+
+        // 2. Single-vessel sync with mocked VesselAPI /v1/vessel/9553995/position response
+        config(['services.vesselapi.key' => 'test-vesselapi-free-key']);
+
+        Http::fake([
+            'https://api.vesselapi.com/v1/vessel/9553995/position*' => Http::response([
+                'vesselPosition' => [
+                    'mmsi' => 563123456,
+                    'imo' => 9553995,
+                    'vessel_name' => 'WAN HAI 352',
+                    'latitude' => 5.4215,
+                    'longitude' => 108.9120,
+                    'timestamp' => now()->subMinutes(8)->utc()->toIso8601String(),
+                    'processed_timestamp' => now()->subMinutes(7)->utc()->toIso8601String(),
+                    'suspected_glitch' => false,
+                    'cog' => 176.4,
+                    'sog' => 16.8,
+                    'heading' => 175,
+                    'nav_status' => 0,
+                ],
+                'vessel' => [
+                    'imo' => 9553995,
+                    'mmsi' => 563123456,
+                    'name' => 'WAN HAI 352',
+                ],
+                'vesselEta' => [
+                    'destination' => 'IDSUB',
+                    'destination_port' => 'IDSUB',
+                    'eta' => now()->addDays(3)->utc()->toIso8601String(),
+                ],
+            ], 200, ['X-RateLimit-Remaining' => '149']),
+            'https://api.vesselapi.com/v1/vessels/positions*' => Http::response([
+                'vesselPositions' => [
+                    [
+                        'mmsi' => 431999111,
+                        'imo' => 9806079,
+                        'vessel_name' => 'MV ONE APUS',
+                        'latitude' => 1.3125,
+                        'longitude' => 104.2210,
+                        'timestamp' => now()->subMinutes(5)->utc()->toIso8601String(),
+                        'suspected_glitch' => false,
+                        'cog' => 142.0,
+                        'sog' => 13.5,
+                        'heading' => 141,
+                        'nav_status' => 0,
+                    ],
+                    [
+                        // Glitch position should be safely ignored
+                        'mmsi' => 563123456,
+                        'imo' => 9553995,
+                        'latitude' => 89.0,
+                        'longitude' => 0.0,
+                        'timestamp' => now()->utc()->toIso8601String(),
+                        'suspected_glitch' => true,
+                    ],
+                ],
+            ], 200, ['X-RateLimit-Remaining' => '148']),
+        ]);
+
+        $this->postJson(route('shipments.sync-ais', $shipment))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('remaining_quota', '149')
+            ->assertJsonPath('position.lat', 5.4215)
+            ->assertJsonPath('position.lng', 108.912)
+            ->assertJsonPath('position.cog', 176.4)
+            ->assertJsonPath('position.sog', 16.8);
+
+        $shipment->refresh();
+        $whVessel->refresh();
+
+        $this->assertEquals(5.4215, $shipment->ais_lat);
+        $this->assertEquals(108.912, $shipment->ais_lng);
+        $this->assertEquals('563123456', $shipment->vessel_mmsi);
+        $this->assertEquals('IDSUB', $shipment->ais_destination);
+        $this->assertEquals(5.4215, $whVessel->last_lat);
+        $this->assertDatabaseHas('shipment_logs', [
+            'shipment_id' => $shipment->id,
+            'event_type' => 'ais_synced',
+        ]);
+
+        // Detail page & Monitoring JSON feed reflect LIVE AIS coordinates
+        $this->get(route('shipments.show', $shipment))
+            ->assertOk()
+            ->assertSee('LIVE AIS')
+            ->assertSee('5.42150')
+            ->assertSee('149 call');
+
+        $this->getJson(route('api.monitoring.feed'))
+            ->assertOk()
+            ->assertJsonFragment([
+                'shipment_code' => 'SHP-2026-9553',
+                'position_mode' => 'ais',
+                'vessel_imo' => '9553995',
+            ]);
+
+        // 3. Batch sync updates other active vessels in 1 call and ignores suspected_glitch
+        $this->postJson(route('monitoring.sync-ais'))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('api_calls', 1)
+            ->assertJsonPath('remaining_quota', '148');
+
+        $oneApus = Shipment::where('shipment_code', 'SHP-2026-0001')->firstOrFail();
+        $this->assertEquals(1.3125, $oneApus->ais_lat);
+        $this->assertEquals(104.221, $oneApus->ais_lng);
+
+        // WAN HAI 352 coordinate was NOT corrupted by the suspected_glitch entry
+        $this->assertEquals(5.4215, $shipment->fresh()->ais_lat);
+
+        // 4. Artisan command runs cleanly for a single IMO
+        $this->artisan('vessels:sync-ais --imo=9553995 --force')
+            ->assertExitCode(0);
     }
 }

@@ -678,6 +678,107 @@ html, body {
   100% { transform: translateX(-50%); }
 }
 
+/* Live AIS Controls & Telemetry Strip */
+.tv-btn.ais {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.tv-btn.ais:hover {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.7);
+}
+
+.tv-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.tv-ais-toast {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.tv-ais-toast.show {
+  display: flex;
+}
+
+.tv-ais-toast.ok {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #a7f3d0;
+}
+
+.tv-ais-toast.warn {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+.ais-telemetry-bar {
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ais-telemetry-bar.estimated {
+  background: rgba(148, 163, 184, 0.08);
+  border-color: var(--tv-border);
+}
+
+.ais-telemetry-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ais-telemetry-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ais-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 29, 46, 0.85);
+  color: #e2e8f0;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ais-mini-btn:hover {
+  border-color: var(--tv-cyan);
+  color: #ffffff;
+}
+
+.ais-mini-btn.primary {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
 @media (max-width: 1180px) {
   .tv-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tv-map-section { grid-template-columns: 1fr; }
