@@ -55,6 +55,7 @@ Route::prefix('master')->name('master.')->group(function () {
     Route::get('/parts', [MasterDataController::class, 'parts'])->name('parts');
     Route::post('/parts', [MasterDataController::class, 'storePart'])->name('parts.store');
     Route::get('/vessels-routes', [MasterDataController::class, 'vesselsAndRoutes'])->name('vessels-routes');
+    Route::post('/ports', [MasterDataController::class, 'storePort'])->name('ports.store');
     Route::post('/vessels', [MasterDataController::class, 'storeVessel'])->name('vessels.store');
     Route::post('/routes', [MasterDataController::class, 'storeRouteTemplate'])->name('routes.store');
 });

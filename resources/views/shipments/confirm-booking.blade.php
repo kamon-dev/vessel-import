@@ -132,7 +132,10 @@
         <div class="card-body">
             <div class="form-grid-3" style="margin-bottom:16px;">
                 <div class="form-field">
-                    <label class="form-label" for="origin_port_id">Port Awal (POL) <span class="req">*</span></label>
+                    <div class="label-with-action">
+                        <label class="form-label" for="origin_port_id">Port Awal (POL) <span class="req">*</span></label>
+                        <button type="button" class="inline-add-link" id="openQuickAddPolBtn">+ Tambah POL Baru</button>
+                    </div>
                     <select name="origin_port_id" id="origin_port_id" class="form-select" required>
                         @foreach($ports as $p)
                             <option value="{{ $p->id }}" {{ old('origin_port_id', $shipment->origin_port_id) == $p->id ? 'selected' : '' }}>
@@ -143,7 +146,10 @@
                 </div>
 
                 <div class="form-field">
-                    <label class="form-label" for="destination_port_id">Port Akhir (POD) <span class="req">*</span></label>
+                    <div class="label-with-action">
+                        <label class="form-label" for="destination_port_id">Port Akhir (POD) <span class="req">*</span></label>
+                        <button type="button" class="inline-add-link" id="openQuickAddPodBtn">+ Tambah POD Baru</button>
+                    </div>
                     <select name="destination_port_id" id="destination_port_id" class="form-select" required>
                         @foreach($ports as $p)
                             <option value="{{ $p->id }}" {{ old('destination_port_id', $shipment->destination_port_id) == $p->id ? 'selected' : '' }}>
@@ -258,6 +264,8 @@
         </div>
     </section>
 </form>
+
+@include('partials.port-quick-add-modal', ['existingPorts' => $ports])
 @endsection
 
 @push('scripts')
@@ -276,7 +284,7 @@
     const ports = @json($portsJson);
     const initialLegs = @json($bootstrapLegs);
     const legsContainer = document.getElementById('legsContainer');
-    const suggestUrl = "{{ route('api.routes.suggest') }}";
+    const suggestUrl = "{{ route('api.routes.suggest', [], false) }}";
 
     function portOptions(selectedId) {
         return ports.map(p =>
@@ -468,6 +476,59 @@
             btn.disabled = false;
         }
     }
+
+    function registerCreatedPort(port, targetSelectId) {
+        ports.push({
+            id: port.id,
+            code: port.code,
+            name: port.name,
+            country: port.country,
+        });
+
+        ['origin_port_id', 'destination_port_id'].forEach(selId => {
+            const sel = document.getElementById(selId);
+            if (!sel) return;
+            const opt = document.createElement('option');
+            opt.value = String(port.id);
+            opt.textContent = `${port.code} — ${port.name} (${port.country})`;
+            sel.appendChild(opt);
+            if (selId === targetSelectId) {
+                sel.value = String(port.id);
+            }
+        });
+
+        // Also update existing multi-leg port dropdowns in place
+        legsContainer.querySelectorAll('select.leg-from, select.leg-to').forEach(sel => {
+            const opt = document.createElement('option');
+            opt.value = String(port.id);
+            opt.textContent = `${port.code} — ${port.name}`;
+            sel.appendChild(opt);
+        });
+
+        const statusEl = document.getElementById('autoRouteStatus');
+        if (statusEl) {
+            statusEl.style.display = 'flex';
+            statusEl.innerHTML = `<span><strong>Port Baru Tersimpan:</strong> ${port.code} — ${port.name} (${port.country}) telah ditambahkan &amp; dipilih. Klik <strong>Auto-Tentukan Rute</strong> untuk menghitung ulang jadwal ETD/ETA.</span>`;
+        }
+    }
+
+    document.getElementById('openQuickAddPolBtn')?.addEventListener('click', () => {
+        window.openQuickAddPortModal?.({
+            defaultType: 'origin',
+            onCreated(port) {
+                registerCreatedPort(port, 'origin_port_id');
+            },
+        });
+    });
+
+    document.getElementById('openQuickAddPodBtn')?.addEventListener('click', () => {
+        window.openQuickAddPortModal?.({
+            defaultType: 'destination',
+            onCreated(port) {
+                registerCreatedPort(port, 'destination_port_id');
+            },
+        });
+    });
 
     document.getElementById('autoRouteBtn').addEventListener('click', runAutoRoute);
     renderLegs(initialLegs);

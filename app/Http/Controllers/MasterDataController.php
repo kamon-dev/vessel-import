@@ -7,6 +7,7 @@ use App\Models\Port;
 use App\Models\RouteTemplate;
 use App\Models\RouteTemplateLeg;
 use App\Models\Vessel;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,53 @@ class MasterDataController extends Controller
         return view('master.vessels-routes', compact('vessels', 'ports', 'routes'));
     }
 
+    public function storePort(Request $request): RedirectResponse|JsonResponse
+    {
+        $request->merge([
+            'code' => strtoupper(trim((string) $request->input('code', ''))),
+        ]);
+
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'min:3', 'max:10', 'regex:/^[A-Z0-9]+$/', 'unique:ports,code'],
+            'name' => ['required', 'string', 'max:150'],
+            'country' => ['required', 'string', 'max:100'],
+            'port_type' => ['required', 'string', 'in:origin,hub,destination'],
+            'latitude' => ['required', 'numeric', 'between:-90,90'],
+            'longitude' => ['required', 'numeric', 'between:-180,180'],
+            'timezone' => ['nullable', 'string', 'max:64'],
+        ], [
+            'code.unique' => 'Kode port (UN/LOCODE) ini sudah terdaftar di Master Port.',
+            'code.regex' => 'Kode port hanya boleh huruf kapital & angka (contoh: JPOSA, CNTAO).',
+            'latitude.required' => 'Silakan klik peta atau isi koordinat Latitude terlebih dahulu.',
+            'longitude.required' => 'Silakan klik peta atau isi koordinat Longitude terlebih dahulu.',
+        ]);
+
+        $validated['name'] = trim($validated['name']);
+        $validated['country'] = trim($validated['country']);
+        $validated['timezone'] = trim((string) ($validated['timezone'] ?? '')) ?: $this->inferTimezone($validated['country']);
+        $validated['is_active'] = true;
+
+        $port = Port::create($validated);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => "Port {$port->code} — {$port->name} berhasil ditambahkan.",
+                'port' => [
+                    'id' => $port->id,
+                    'code' => $port->code,
+                    'name' => $port->name,
+                    'country' => $port->country,
+                    'port_type' => $port->port_type,
+                    'latitude' => $port->latitude,
+                    'longitude' => $port->longitude,
+                    'timezone' => $port->timezone,
+                ],
+            ], 201);
+        }
+
+        return back()->with('success', "Master Port {$port->code} — {$port->name} berhasil ditambahkan.");
+    }
+
     public function storeVessel(Request $request): RedirectResponse
     {
         $validated = $request->validate([
@@ -77,6 +125,30 @@ class MasterDataController extends Controller
         Vessel::create($validated);
 
         return back()->with('success', "Vessel {$validated['name']} berhasil ditambahkan.");
+    }
+
+    protected function inferTimezone(string $country): string
+    {
+        $normalized = strtolower($country);
+
+        return match (true) {
+            str_contains($normalized, 'japan') => 'Asia/Tokyo',
+            str_contains($normalized, 'korea') => 'Asia/Seoul',
+            str_contains($normalized, 'china') => 'Asia/Shanghai',
+            str_contains($normalized, 'hong kong') => 'Asia/Hong_Kong',
+            str_contains($normalized, 'taiwan') => 'Asia/Taipei',
+            str_contains($normalized, 'singapore') => 'Asia/Singapore',
+            str_contains($normalized, 'malaysia') => 'Asia/Kuala_Lumpur',
+            str_contains($normalized, 'thailand') => 'Asia/Bangkok',
+            str_contains($normalized, 'vietnam') => 'Asia/Ho_Chi_Minh',
+            str_contains($normalized, 'philippines') => 'Asia/Manila',
+            str_contains($normalized, 'india') => 'Asia/Kolkata',
+            str_contains($normalized, 'indonesia') => 'Asia/Jakarta',
+            str_contains($normalized, 'australia') => 'Australia/Sydney',
+            str_contains($normalized, 'netherlands'), str_contains($normalized, 'germany'), str_contains($normalized, 'belgium') => 'Europe/Amsterdam',
+            str_contains($normalized, 'united states'), str_contains($normalized, 'usa') => 'America/Los_Angeles',
+            default => 'UTC',
+        };
     }
 
     public function storeRouteTemplate(Request $request): RedirectResponse

@@ -76,7 +76,10 @@
             </div>
 
             <div class="form-field">
-                <label class="form-label" for="origin_port_id">Port of Loading (POL / Port Awal) <span class="req">*</span></label>
+                <div class="label-with-action">
+                    <label class="form-label" for="origin_port_id">Port of Loading (POL / Port Awal) <span class="req">*</span></label>
+                    <button type="button" class="inline-add-link" id="openQuickAddPolBtn">+ Tambah POL Baru</button>
+                </div>
                 <select name="origin_port_id" id="origin_port_id" class="form-select" required>
                     <option value="">-- Pilih Port Awal --</option>
                     @foreach($originPorts as $p)
@@ -85,10 +88,14 @@
                         </option>
                     @endforeach
                 </select>
+                <span class="form-hint" id="quickAddPolNotice">POL tidak ada di daftar? Klik <strong>+ Tambah POL Baru</strong> untuk memilih titik di peta.</span>
             </div>
 
             <div class="form-field">
-                <label class="form-label" for="destination_port_id">Port of Discharge (POD / Port Tujuan) <span class="req">*</span></label>
+                <div class="label-with-action">
+                    <label class="form-label" for="destination_port_id">Port of Discharge (POD / Port Tujuan) <span class="req">*</span></label>
+                    <button type="button" class="inline-add-link" id="openQuickAddPodBtn">+ Tambah POD Baru</button>
+                </div>
                 <select name="destination_port_id" id="destination_port_id" class="form-select" required>
                     <option value="">-- Pilih Port Tujuan --</option>
                     @foreach($destinationPorts as $p)
@@ -142,6 +149,8 @@
         </div>
     </div>
 </form>
+
+@include('partials.port-quick-add-modal', ['existingPorts' => $allPorts])
 @endsection
 
 @push('scripts')
@@ -152,6 +161,53 @@
             document.getElementById('vessel_name').value = opt.dataset.name || '';
             document.getElementById('carrier').value = opt.dataset.carrier || '';
         }
+    });
+
+    function appendPortOption(selectEl, port, shouldSelect) {
+        if (!selectEl) return;
+        const opt = document.createElement('option');
+        opt.value = String(port.id);
+        opt.textContent = `${port.code} — ${port.name} (${port.country})`;
+        selectEl.appendChild(opt);
+        if (shouldSelect) {
+            selectEl.value = String(port.id);
+        }
+    }
+
+    document.getElementById('openQuickAddPolBtn')?.addEventListener('click', () => {
+        window.openQuickAddPortModal?.({
+            defaultType: 'origin',
+            onCreated(port) {
+                const originSel = document.getElementById('origin_port_id');
+                const destSel = document.getElementById('destination_port_id');
+                if (port.port_type === 'origin' || port.port_type === 'hub') {
+                    appendPortOption(originSel, port, true);
+                }
+                if (port.port_type === 'destination' || port.port_type === 'hub') {
+                    appendPortOption(destSel, port, false);
+                }
+                const notice = document.getElementById('quickAddPolNotice');
+                if (notice) {
+                    notice.innerHTML = `<span style="color:#065f46; font-weight:600;">✓ ${port.code} — ${port.name} berhasil ditambahkan ke Master Port &amp; dipilih.</span>`;
+                }
+            },
+        });
+    });
+
+    document.getElementById('openQuickAddPodBtn')?.addEventListener('click', () => {
+        window.openQuickAddPortModal?.({
+            defaultType: 'destination',
+            onCreated(port) {
+                const originSel = document.getElementById('origin_port_id');
+                const destSel = document.getElementById('destination_port_id');
+                if (port.port_type === 'destination' || port.port_type === 'hub') {
+                    appendPortOption(destSel, port, true);
+                }
+                if (port.port_type === 'origin' || port.port_type === 'hub') {
+                    appendPortOption(originSel, port, false);
+                }
+            },
+        });
     });
 </script>
 @endpush

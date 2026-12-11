@@ -3,15 +3,140 @@
 @section('title', 'Master Vessel, Port & Template Rute')
 @section('breadcrumb', 'Master Data / Vessel & Rute')
 
+@push('head')
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+@endpush
+
 @section('content')
 <div class="page-header">
     <div>
         <h1>Master Vessel, Pelabuhan &amp; Template Rute Otomatis</h1>
-        <p class="page-subtitle">Template jalur pelayaran di sini digunakan oleh fitur Auto-Route pada Tahap 2 (Konfirmasi Booking) untuk menghitung transit &amp; ETD/ETA secara otomatis.</p>
+        <p class="page-subtitle">Kelola daftar pelabuhan (POL/Hub/POD) lengkap dengan titik koordinat peta, master kapal, dan template jalur pelayaran otomatis.</p>
     </div>
 </div>
 
 <div class="stack-20">
+    <!-- Master Ports (POL / Transit Hub / POD) -->
+    <div class="grid-main-side">
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Daftar Master Pelabuhan / Port ({{ $ports->count() }})</h2>
+                    <p class="card-subtitle">Pelabuhan asal (POL), hub transshipment, dan pelabuhan tujuan Indonesia (POD) yang tampil di form booking &amp; peta monitoring.</p>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Kode</th>
+                            <th>Nama Pelabuhan</th>
+                            <th>Negara</th>
+                            <th>Tipe</th>
+                            <th>Koordinat (Lat, Lng)</th>
+                            <th>Timezone</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($ports as $p)
+                            @php
+                                $typeTone = $p->port_type === 'destination' ? 'success' : ($p->port_type === 'hub' ? 'amber' : 'info');
+                                $typeLabel = $p->port_type === 'destination' ? 'POD' : ($p->port_type === 'hub' ? 'HUB' : 'POL');
+                            @endphp
+                            <tr>
+                                <td class="mono" style="font-weight:700; color:var(--accent-primary);">{{ $p->code }}</td>
+                                <td style="font-weight:600;">{{ $p->name }}</td>
+                                <td>{{ $p->country }}</td>
+                                <td><span class="badge badge-{{ $typeTone }}">{{ $typeLabel }}</span></td>
+                                <td class="mono" style="font-size:12px;">
+                                    @if($p->latitude !== null && $p->longitude !== null)
+                                        {{ number_format((float) $p->latitude, 4) }}, {{ number_format((float) $p->longitude, 4) }}
+                                    @else
+                                        <span style="color:var(--ink-muted);">-</span>
+                                    @endif
+                                </td>
+                                <td class="mono" style="font-size:11.5px; color:var(--ink-muted);">{{ $p->timezone }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">+ Tambah Master Port (POL / Hub / POD)</h2>
+                    <p class="card-subtitle">Klik lokasi di peta atau cari pelabuhan untuk saran koordinat terdekat.</p>
+                </div>
+            </div>
+            <form action="{{ route('master.ports.store') }}" method="POST" class="card-body" id="masterAddPortForm" style="display:flex; flex-direction:column; gap:12px;">
+                @csrf
+                <div class="port-picker-box">
+                    <div class="form-field">
+                        <label class="form-label" for="mp_search">Cari Pelabuhan / Negara (Saran Cepat)</label>
+                        <input type="text" id="mp_search" class="form-control" placeholder="Contoh: Osaka, Qingdao, Hong Kong, Semarang...">
+                    </div>
+
+                    <div id="mp_map" class="port-picker-map compact" role="region" aria-label="Peta Pemilih Koordinat Master Port"></div>
+
+                    <div id="mp_status" class="port-picker-hint info">
+                        Klik titik pelabuhan di peta atau cari nama pelabuhan untuk saran koordinat terdekat.
+                    </div>
+
+                    <div>
+                        <div class="port-suggest-heading" id="mp_suggest_heading">Saran pelabuhan / koordinat terdekat:</div>
+                        <div class="port-suggest-list" id="mp_suggest_list"></div>
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-label" for="mp_code">Kode UN/LOCODE <span class="req">*</span></label>
+                        <input type="text" name="code" id="mp_code" class="form-control mono" required maxlength="10" value="{{ old('code') }}" placeholder="JPOSA">
+                    </div>
+                    <div class="form-field">
+                        <label class="form-label" for="mp_port_type">Tipe Port <span class="req">*</span></label>
+                        <select name="port_type" id="mp_port_type" class="form-select" required>
+                            <option value="origin" {{ old('port_type', 'origin') === 'origin' ? 'selected' : '' }}>POL / Origin (Asal)</option>
+                            <option value="hub" {{ old('port_type') === 'hub' ? 'selected' : '' }}>Transshipment Hub</option>
+                            <option value="destination" {{ old('port_type') === 'destination' ? 'selected' : '' }}>POD / Destination (Tujuan)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="mp_name">Nama Pelabuhan <span class="req">*</span></label>
+                    <input type="text" name="name" id="mp_name" class="form-control" required maxlength="150" value="{{ old('name') }}" placeholder="Osaka Port">
+                </div>
+
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-label" for="mp_country">Negara <span class="req">*</span></label>
+                        <input type="text" name="country" id="mp_country" class="form-control" required maxlength="100" value="{{ old('country') }}" placeholder="Japan">
+                    </div>
+                    <div class="form-field">
+                        <label class="form-label" for="mp_timezone">Timezone</label>
+                        <input type="text" name="timezone" id="mp_timezone" class="form-control mono" value="{{ old('timezone') }}" placeholder="Otomatis">
+                    </div>
+                </div>
+
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-label" for="mp_latitude">Latitude <span class="req">*</span></label>
+                        <input type="number" step="0.0001" min="-90" max="90" name="latitude" id="mp_latitude" class="form-control mono" required value="{{ old('latitude') }}" placeholder="34.6512">
+                    </div>
+                    <div class="form-field">
+                        <label class="form-label" for="mp_longitude">Longitude <span class="req">*</span></label>
+                        <input type="number" step="0.0001" min="-180" max="180" name="longitude" id="mp_longitude" class="form-control mono" required value="{{ old('longitude') }}" placeholder="135.4290">
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary" id="submitMasterPortBtn">Simpan Master Port</button>
+            </form>
+        </section>
+    </div>
+
     <!-- Auto-Route Templates -->
     <div class="grid-main-side">
         <section class="card">
@@ -184,3 +309,39 @@
     </div>
 </div>
 @endsection
+
+@push('scripts')
+@php
+    $masterPortsJson = $ports->map(fn ($p) => [
+        'code' => $p->code,
+        'name' => $p->name,
+        'country' => $p->country,
+        'port_type' => $p->port_type,
+        'lat' => $p->latitude,
+        'lng' => $p->longitude,
+        'timezone' => $p->timezone,
+    ])->values()->all();
+@endphp
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="{{ asset('js/port-picker.js') }}"></script>
+<script>
+    (function () {
+        if (!window.VessTrackPortPicker) return;
+        window.VessTrackPortPicker.mount({
+            mapEl: 'mp_map',
+            searchEl: 'mp_search',
+            suggestEl: 'mp_suggest_list',
+            suggestHeadingEl: 'mp_suggest_heading',
+            statusEl: 'mp_status',
+            codeInput: 'mp_code',
+            nameInput: 'mp_name',
+            countryInput: 'mp_country',
+            typeInput: 'mp_port_type',
+            latInput: 'mp_latitude',
+            lngInput: 'mp_longitude',
+            tzInput: 'mp_timezone',
+            existingPorts: @json($masterPortsJson),
+        });
+    })();
+</script>
+@endpush

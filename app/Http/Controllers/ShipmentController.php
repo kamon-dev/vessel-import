@@ -84,10 +84,11 @@ class ShipmentController extends Controller
     public function create(): View
     {
         $vessels = Vessel::where('is_active', true)->orderBy('name')->get();
-        $originPorts = Port::where('is_active', true)->whereIn('port_type', ['origin', 'hub'])->orderBy('country')->orderBy('name')->get();
-        $destinationPorts = Port::where('is_active', true)->whereIn('port_type', ['destination', 'hub'])->orderBy('name')->get();
+        $allPorts = Port::where('is_active', true)->orderBy('country')->orderBy('name')->get();
+        $originPorts = $allPorts->whereIn('port_type', ['origin', 'hub'])->values();
+        $destinationPorts = $allPorts->whereIn('port_type', ['destination', 'hub'])->sortBy('name')->values();
 
-        return view('shipments.create', compact('vessels', 'originPorts', 'destinationPorts'));
+        return view('shipments.create', compact('vessels', 'originPorts', 'destinationPorts', 'allPorts'));
     }
 
     public function store(Request $request): RedirectResponse

@@ -201,4 +201,63 @@ class VesselImportWorkflowTest extends TestCase
         $this->artisan('shipments:sync-status --source=test')
             ->assertExitCode(0);
     }
+
+    public function test_master_port_can_be_created_via_form_and_quick_add_json(): void
+    {
+        // 1. Standard form submit from Master Data page
+        $this->post(route('master.ports.store'), [
+            'code' => 'jposa',
+            'name' => 'Osaka Port',
+            'country' => 'Japan',
+            'port_type' => 'origin',
+            'latitude' => 34.6512,
+            'longitude' => 135.4290,
+        ])->assertRedirect();
+
+        $osaka = Port::where('code', 'JPOSA')->firstOrFail();
+        $this->assertEquals('Osaka Port', $osaka->name);
+        $this->assertEquals('Asia/Tokyo', $osaka->timezone);
+
+        // New POL appears in Draft Booking form and Master Data page
+        $this->get(route('shipments.create'))
+            ->assertOk()
+            ->assertSee('JPOSA')
+            ->assertSee('+ Tambah POL Baru');
+
+        $this->get(route('master.vessels-routes'))
+            ->assertOk()
+            ->assertSee('JPOSA')
+            ->assertSee('Osaka Port');
+
+        // Auto-Route fallback works for the newly added POL
+        $dest = Port::where('code', 'IDTPP')->firstOrFail();
+        $this->getJson(route('api.routes.suggest', [
+            'origin_port_id' => $osaka->id,
+            'destination_port_id' => $dest->id,
+        ]))->assertOk()
+            ->assertJsonPath('route_summary', 'JPOSA → SGSIN → IDTPP');
+
+        // 2. AJAX JSON Quick-Add submit from Draft/Confirm Booking modal
+        $this->postJson(route('master.ports.store'), [
+            'code' => 'cntao',
+            'name' => 'Qingdao Port',
+            'country' => 'China',
+            'port_type' => 'origin',
+            'latitude' => 36.0671,
+            'longitude' => 120.3150,
+        ])->assertCreated()
+            ->assertJsonPath('port.code', 'CNTAO')
+            ->assertJsonPath('port.timezone', 'Asia/Shanghai');
+
+        // 3. Rejects duplicate code and out-of-range coordinates
+        $this->postJson(route('master.ports.store'), [
+            'code' => 'JPOSA',
+            'name' => 'Duplicate Osaka',
+            'country' => 'Japan',
+            'port_type' => 'origin',
+            'latitude' => 95,
+            'longitude' => 135.4290,
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['code', 'latitude']);
+    }
 }
