@@ -122,7 +122,7 @@ class VesselApiService
                 'ok' => false,
                 'status' => 'network_error',
                 'api_calls' => $apiCalls,
-                'message' => 'Gagal menghubungi server VesselAPI: '.$e->getMessage(),
+                'message' => $this->formatNetworkError($e, 'Gagal menghubungi server VesselAPI'),
             ];
         }
 
@@ -280,7 +280,7 @@ class VesselApiService
                     'ok' => false,
                     'status' => 'network_error',
                     'api_calls' => $apiCalls,
-                    'message' => 'Gagal menghubungi VesselAPI batch endpoint: '.$e->getMessage(),
+                    'message' => $this->formatNetworkError($e, 'Gagal menghubungi VesselAPI batch endpoint'),
                 ];
             }
 
@@ -366,7 +366,7 @@ class VesselApiService
             return [
                 'ok' => false,
                 'status' => 'network_error',
-                'message' => 'Gagal mencari kapal di VesselAPI: '.$e->getMessage(),
+                'message' => $this->formatNetworkError($e, 'Gagal mencari kapal di VesselAPI'),
             ];
         }
 
@@ -559,10 +559,35 @@ class VesselApiService
 
     protected function client()
     {
-        return Http::baseUrl((string) config('services.vesselapi.base_url', 'https://api.vesselapi.com/v1'))
+        $request = Http::baseUrl((string) config('services.vesselapi.base_url', 'https://api.vesselapi.com/v1'))
             ->withToken((string) config('services.vesselapi.key'))
             ->acceptJson()
             ->timeout((int) config('services.vesselapi.timeout', 15));
+
+        $caBundle = trim((string) config('services.vesselapi.ca_bundle', ''));
+        $localCert = storage_path('certs/cacert.pem');
+        $verifySsl = (bool) config('services.vesselapi.verify_ssl', true);
+
+        if ($caBundle !== '' && is_file($caBundle)) {
+            $request = $request->withOptions(['verify' => $caBundle]);
+        } elseif (! $verifySsl) {
+            $request = $request->withoutVerifying();
+        } elseif (is_file($localCert)) {
+            $request = $request->withOptions(['verify' => $localCert]);
+        }
+
+        return $request;
+    }
+
+    protected function formatNetworkError(Throwable $e, string $prefix): string
+    {
+        $raw = $e->getMessage();
+
+        if (str_contains($raw, 'cURL error 60')) {
+            return "{$prefix}: Sertifikat SSL CA lokal PHP belum terkonfigurasi (cURL error 60). Unduh cacert.pem lalu atur curl.cainfo di php.ini / VESSELAPI_CA_BUNDLE di .env, atau set VESSELAPI_VERIFY_SSL=false khusus pengujian lokal.";
+        }
+
+        return "{$prefix}: {$raw}";
     }
 
     protected function captureRateLimit(Response $response): void

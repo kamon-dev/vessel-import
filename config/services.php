@@ -40,6 +40,8 @@ return [
         'base_url' => rtrim((string) env('VESSELAPI_BASE_URL', 'https://api.vesselapi.com/v1'), '/'),
         'timeout' => (int) env('VESSELAPI_TIMEOUT', 15),
         'cooldown_minutes' => (int) env('VESSELAPI_COOLDOWN_MINUTES', 30),
+        'verify_ssl' => filter_var(env('VESSELAPI_VERIFY_SSL', true), FILTER_VALIDATE_BOOL),
+        'ca_bundle' => env('VESSELAPI_CA_BUNDLE'),
     ],
 
 ];
