@@ -6,6 +6,7 @@ use App\Models\Part;
 use App\Models\Port;
 use App\Models\RouteTemplate;
 use App\Models\Shipment;
+use App\Models\ShipmentContainer;
 use App\Models\ShipmentLeg;
 use App\Models\ShipmentPart;
 use App\Models\Vessel;
@@ -16,6 +17,7 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ShipmentController extends Controller
@@ -28,7 +30,7 @@ class ShipmentController extends Controller
 
     public function index(Request $request): View
     {
-        $query = Shipment::with(['originPort', 'destinationPort', 'legs.fromPort', 'legs.toPort', 'parts.part', 'activeAlerts']);
+        $query = Shipment::with(['originPort', 'destinationPort', 'containers', 'legs.fromPort', 'legs.toPort', 'parts.part', 'activeAlerts']);
 
         if ($status = $request->string('status')->toString()) {
             if ($status === 'delayed') {
@@ -44,10 +46,16 @@ class ShipmentController extends Controller
             $query->where(function ($q) use ($search) {
                 $q->where('shipment_code', 'like', "%{$search}%")
                     ->orWhere('booking_number', 'like', "%{$search}%")
+                    ->orWhere('bl_number', 'like', "%{$search}%")
                     ->orWhere('container_number', 'like', "%{$search}%")
                     ->orWhere('vessel_name', 'like', "%{$search}%")
                     ->orWhere('voyage_number', 'like', "%{$search}%")
                     ->orWhere('route_summary', 'like', "%{$search}%")
+                    ->orWhereHas('containers', function ($cq) use ($search) {
+                        $cq->where('container_number', 'like', "%{$search}%")
+                            ->orWhere('seal_number', 'like', "%{$search}%")
+                            ->orWhere('size_code', 'like', "%{$search}%");
+                    })
                     ->orWhereHas('parts.part', function ($pq) use ($search) {
                         $pq->where('part_number', 'like', "%{$search}%")
                             ->orWhere('part_name', 'like', "%{$search}%");
@@ -93,13 +101,18 @@ class ShipmentController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $validTypes = array_keys(Shipment::CONTAINER_TYPES);
+
         $validated = $request->validate([
             'vessel_id' => ['nullable', 'exists:vessels,id'],
             'vessel_name' => ['nullable', 'string', 'max:150'],
             'voyage_number' => ['nullable', 'string', 'max:60'],
             'carrier' => ['nullable', 'string', 'max:120'],
-            'container_type' => ['required', 'string', 'in:20GP,40GP,40HC,40RF,LCL'],
-            'container_count' => ['required', 'integer', 'min:1', 'max:50'],
+            'container_specs' => ['nullable', 'array', 'min:1'],
+            'container_specs.*.container_type' => ['required_with:container_specs', 'string', Rule::in($validTypes)],
+            'container_specs.*.quantity' => ['required_with:container_specs', 'integer', 'min:1', 'max:50'],
+            'container_type' => ['required_without:container_specs', 'nullable', 'string', Rule::in($validTypes)],
+            'container_count' => ['required_without:container_specs', 'nullable', 'integer', 'min:1', 'max:50'],
             'origin_port_id' => ['required', 'exists:ports,id'],
             'destination_port_id' => ['required', 'exists:ports,id', 'different:origin_port_id'],
             'etd_origin' => ['nullable', 'date'],
@@ -109,44 +122,75 @@ class ShipmentController extends Controller
             'created_by_name' => ['nullable', 'string', 'max:100'],
         ]);
 
+        // Normalize container specs into individual planned container slots
+        $specs = ! empty($validated['container_specs'])
+            ? $validated['container_specs']
+            : [[
+                'container_type' => $validated['container_type'] ?? '40HC',
+                'quantity' => (int) ($validated['container_count'] ?? 1),
+            ]];
+
+        $totalCount = collect($specs)->sum(static fn (array $s): int => (int) $s['quantity']);
+        $primaryType = $specs[0]['container_type'] ?? '40HC';
+
         $vessel = ! empty($validated['vessel_id']) ? Vessel::find($validated['vessel_id']) : null;
         $originPort = Port::find($validated['origin_port_id']);
         $destPort = Port::find($validated['destination_port_id']);
 
-        $shipment = Shipment::create([
-            'shipment_code' => Shipment::generateCode(),
-            'vessel_id' => $vessel?->id,
-            'vessel_name' => ($validated['vessel_name'] ?? null) ?: ($vessel?->name ?? 'TBA Vessel'),
-            'voyage_number' => $validated['voyage_number'] ?? null,
-            'carrier' => ($validated['carrier'] ?? null) ?: ($vessel?->carrier ?? null),
-            'container_type' => $validated['container_type'],
-            'container_count' => $validated['container_count'],
-            'origin_port_id' => $validated['origin_port_id'],
-            'destination_port_id' => $validated['destination_port_id'],
-            'route_summary' => "{$originPort->code} → {$destPort->code} (Draft)",
-            'etd_origin' => ! empty($validated['etd_origin']) ? Carbon::parse($validated['etd_origin']) : null,
-            'warehouse_name' => ($validated['warehouse_name'] ?? null) ?: 'Cikarang Bonded Warehouse (KIIC)',
-            'status' => Shipment::STATUS_DRAFT,
-            'auto_status_enabled' => $request->boolean('auto_status_enabled', true),
-            'notes' => $validated['notes'] ?? null,
-            'created_by_name' => ($validated['created_by_name'] ?? null) ?: 'Exim Planner',
-        ]);
+        $shipment = DB::transaction(function () use ($validated, $request, $vessel, $originPort, $destPort, $specs, $totalCount, $primaryType): Shipment {
+            $shipment = Shipment::create([
+                'shipment_code' => Shipment::generateCode(),
+                'vessel_id' => $vessel?->id,
+                'vessel_name' => ($validated['vessel_name'] ?? null) ?: ($vessel?->name ?? 'TBA Vessel'),
+                'voyage_number' => $validated['voyage_number'] ?? null,
+                'carrier' => ($validated['carrier'] ?? null) ?: ($vessel?->carrier ?? null),
+                'container_type' => $primaryType,
+                'container_count' => $totalCount,
+                'origin_port_id' => $validated['origin_port_id'],
+                'destination_port_id' => $validated['destination_port_id'],
+                'route_summary' => "{$originPort->code} → {$destPort->code} (Draft)",
+                'etd_origin' => ! empty($validated['etd_origin']) ? Carbon::parse($validated['etd_origin']) : null,
+                'warehouse_name' => ($validated['warehouse_name'] ?? null) ?: 'Cikarang Bonded Warehouse (KIIC)',
+                'status' => Shipment::STATUS_DRAFT,
+                'auto_status_enabled' => $request->boolean('auto_status_enabled', true),
+                'notes' => $validated['notes'] ?? null,
+                'created_by_name' => ($validated['created_by_name'] ?? null) ?: 'Exim Planner',
+            ]);
 
-        $this->logger->log(
-            shipment: $shipment,
-            eventType: 'draft_created',
-            title: 'Draft Booking Shipment Dibuat',
-            description: "Draft {$shipment->container_count}x{$shipment->container_type} ({$shipment->display_vessel_name}) rute {$originPort->code} → {$destPort->code}.",
-            fromStatus: null,
-            toStatus: Shipment::STATUS_DRAFT,
-            location: $originPort->name,
-            source: 'manual',
-            actorName: $shipment->created_by_name,
-            metadata: [
-                'container' => "{$shipment->container_count}x{$shipment->container_type}",
-                'vessel' => $shipment->display_vessel_name,
-            ],
-        );
+            $seq = 1;
+            foreach ($specs as $spec) {
+                $qty = (int) $spec['quantity'];
+                for ($i = 0; $i < $qty; $i++) {
+                    ShipmentContainer::create([
+                        'shipment_id' => $shipment->id,
+                        'sequence' => $seq++,
+                        'container_type' => $spec['container_type'],
+                    ]);
+                }
+            }
+
+            $shipment->load('containers');
+            $containerSummary = $shipment->container_summary;
+
+            $this->logger->log(
+                shipment: $shipment,
+                eventType: 'draft_created',
+                title: 'Draft Booking Shipment Dibuat',
+                description: "Draft {$containerSummary} ({$shipment->display_vessel_name}) rute {$originPort->code} → {$destPort->code}.",
+                fromStatus: null,
+                toStatus: Shipment::STATUS_DRAFT,
+                location: $originPort->name,
+                source: 'manual',
+                actorName: $shipment->created_by_name,
+                metadata: [
+                    'container' => $containerSummary,
+                    'container_count' => $totalCount,
+                    'vessel' => $shipment->display_vessel_name,
+                ],
+            );
+
+            return $shipment;
+        });
 
         if ($request->input('next_action') === 'confirm_booking') {
             return redirect()
@@ -166,6 +210,7 @@ class ShipmentController extends Controller
             'originPort',
             'destinationPort',
             'routeTemplate',
+            'containers',
             'legs.fromPort',
             'legs.toPort',
             'parts.part',
@@ -183,7 +228,7 @@ class ShipmentController extends Controller
      */
     public function confirmBookingForm(Shipment $shipment): View
     {
-        $shipment->load(['originPort', 'destinationPort', 'legs.fromPort', 'legs.toPort', 'vessel']);
+        $shipment->load(['originPort', 'destinationPort', 'containers', 'legs.fromPort', 'legs.toPort', 'vessel']);
         $vessels = Vessel::where('is_active', true)->orderBy('name')->get();
         $ports = Port::where('is_active', true)->orderBy('country')->orderBy('name')->get();
         $routeTemplates = RouteTemplate::with(['legs.fromPort', 'legs.toPort'])
@@ -213,16 +258,23 @@ class ShipmentController extends Controller
 
     public function confirmBooking(Request $request, Shipment $shipment): RedirectResponse
     {
+        $validTypes = array_keys(Shipment::CONTAINER_TYPES);
+
         $validated = $request->validate([
             'booking_number' => ['required', 'string', 'max:80'],
-            'container_number' => ['required', 'string', 'max:160'],
             'bl_number' => ['nullable', 'string', 'max:80'],
             'vessel_id' => ['nullable', 'exists:vessels,id'],
             'vessel_name' => ['required', 'string', 'max:150'],
             'voyage_number' => ['required', 'string', 'max:60'],
             'carrier' => ['nullable', 'string', 'max:120'],
-            'container_type' => ['required', 'string', 'in:20GP,40GP,40HC,40RF,LCL'],
-            'container_count' => ['required', 'integer', 'min:1', 'max:50'],
+            'containers' => ['nullable', 'array', 'min:1'],
+            'containers.*.container_number' => ['required_with:containers', 'string', 'max:40'],
+            'containers.*.container_type' => ['required_with:containers', 'string', Rule::in($validTypes)],
+            'containers.*.size_code' => ['nullable', 'string', 'max:20'],
+            'containers.*.seal_number' => ['nullable', 'string', 'max:60'],
+            'container_number' => ['required_without:containers', 'nullable', 'string', 'max:160'],
+            'container_type' => ['required_without:containers', 'nullable', 'string', Rule::in($validTypes)],
+            'container_count' => ['required_without:containers', 'nullable', 'integer', 'min:1', 'max:50'],
             'origin_port_id' => ['required', 'exists:ports,id'],
             'destination_port_id' => ['required', 'exists:ports,id', 'different:origin_port_id'],
             'route_template_id' => ['nullable', 'exists:route_templates,id'],
@@ -245,12 +297,40 @@ class ShipmentController extends Controller
             'actor_name' => ['nullable', 'string', 'max:100'],
         ]);
 
+        // Build normalized container rows (supporting both multi-container repeater & legacy single inputs)
+        $containerRows = [];
+        if (! empty($validated['containers'])) {
+            foreach ($validated['containers'] as $row) {
+                $containerRows[] = [
+                    'container_number' => strtoupper(trim($row['container_number'])),
+                    'container_type' => $row['container_type'],
+                    'size_code' => ! empty($row['size_code']) ? strtoupper(trim($row['size_code'])) : null,
+                    'seal_number' => ! empty($row['seal_number']) ? strtoupper(trim($row['seal_number'])) : null,
+                ];
+            }
+        } else {
+            $rawNums = array_values(array_filter(array_map(
+                static fn (string $v): string => strtoupper(trim($v)),
+                preg_split('/[\s,;]+/', (string) ($validated['container_number'] ?? '')) ?: []
+            )));
+            $legacyCount = max((int) ($validated['container_count'] ?? 1), count($rawNums), 1);
+            $legacyType = $validated['container_type'] ?? '40HC';
+            for ($i = 0; $i < $legacyCount; $i++) {
+                $containerRows[] = [
+                    'container_number' => $rawNums[$i] ?? null,
+                    'container_type' => $legacyType,
+                    'size_code' => null,
+                    'seal_number' => null,
+                ];
+            }
+        }
+
         $previousStatus = $shipment->status;
         $newStatus = $previousStatus === Shipment::STATUS_DRAFT
             ? Shipment::STATUS_BOOKING_CONFIRMED
             : $previousStatus;
 
-        DB::transaction(function () use ($validated, $request, $shipment, $newStatus, $previousStatus) {
+        DB::transaction(function () use ($validated, $request, $shipment, $newStatus, $previousStatus, $containerRows) {
             $portMap = Port::whereIn('id', collect($validated['legs'])->flatMap(fn ($l) => [$l['from_port_id'], $l['to_port_id']])->unique())->pluck('code', 'id');
 
             $routeCodes = [];
@@ -267,14 +347,11 @@ class ShipmentController extends Controller
 
             $shipment->update([
                 'booking_number' => strtoupper(trim($validated['booking_number'])),
-                'container_number' => strtoupper(trim($validated['container_number'])),
                 'bl_number' => ! empty($validated['bl_number']) ? strtoupper(trim($validated['bl_number'])) : null,
                 'vessel_id' => $validated['vessel_id'] ?? $shipment->vessel_id,
                 'vessel_name' => $validated['vessel_name'],
                 'voyage_number' => $validated['voyage_number'],
                 'carrier' => $validated['carrier'] ?? $shipment->carrier,
-                'container_type' => $validated['container_type'],
-                'container_count' => $validated['container_count'],
                 'origin_port_id' => $validated['origin_port_id'],
                 'destination_port_id' => $validated['destination_port_id'],
                 'route_template_id' => $validated['route_template_id'] ?? null,
@@ -290,6 +367,20 @@ class ShipmentController extends Controller
                 'auto_status_enabled' => $request->boolean('auto_status_enabled', true),
                 'booking_confirmed_at' => $shipment->booking_confirmed_at ?? now(),
             ]);
+
+            $shipment->containers()->delete();
+            foreach ($containerRows as $index => $containerData) {
+                ShipmentContainer::create([
+                    'shipment_id' => $shipment->id,
+                    'sequence' => $index + 1,
+                    'container_number' => $containerData['container_number'],
+                    'container_type' => $containerData['container_type'],
+                    'size_code' => $containerData['size_code'],
+                    'seal_number' => $containerData['seal_number'],
+                ]);
+            }
+            $shipment->syncContainerSummary();
+            $shipment->load('containers');
 
             $shipment->legs()->delete();
             foreach ($validated['legs'] as $index => $legData) {
@@ -308,13 +399,16 @@ class ShipmentController extends Controller
             }
 
             $originPort = Port::find($validated['origin_port_id']);
+            $containerSummary = $shipment->container_summary;
+            $containerNumbers = $shipment->container_numbers_display ?: '-';
+
             $this->logger->log(
                 shipment: $shipment,
                 eventType: 'booking_confirmed',
                 title: $previousStatus === Shipment::STATUS_DRAFT
                     ? 'Konfirmasi Booking Kontainer & Rute Vessel'
                     : 'Pembaruan Data Booking & Rute Pelayaran',
-                description: "Booking No: {$shipment->booking_number}, Container: {$shipment->container_number}, Rute: {$routeSummary}, CY Cut-Off: {$shipment->cutoff_cy_at->format('d M Y H:i')}, Free Storage: {$shipment->free_storage_start->format('d M Y')} s/d {$shipment->free_storage_end->format('d M Y')}.",
+                description: "Booking No: {$shipment->booking_number}, Spek: {$containerSummary} ({$containerNumbers}), Rute: {$routeSummary}, CY Cut-Off: {$shipment->cutoff_cy_at->format('d M Y H:i')}, Free Storage: {$shipment->free_storage_start->format('d M Y')} s/d {$shipment->free_storage_end->format('d M Y')}.",
                 fromStatus: $previousStatus,
                 toStatus: $newStatus,
                 location: $originPort?->name,
@@ -322,7 +416,9 @@ class ShipmentController extends Controller
                 actorName: ($validated['actor_name'] ?? null) ?: 'Exim Planner',
                 metadata: [
                     'booking_number' => $shipment->booking_number,
-                    'container_number' => $shipment->container_number,
+                    'container_summary' => $containerSummary,
+                    'container_number' => $containerNumbers,
+                    'containers_count' => count($containerRows),
                     'route_summary' => $routeSummary,
                     'legs_count' => count($validated['legs']),
                     'etd_origin' => $firstLegEtd->toDateTimeString(),

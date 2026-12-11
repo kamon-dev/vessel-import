@@ -28,6 +28,35 @@
     ])->values()->all();
 
     $bootstrapLegs = !empty($existingLegs) ? $existingLegs : ($initialSuggestion['legs'] ?? []);
+
+    $oldContainers = old('containers');
+    if (is_array($oldContainers) && count($oldContainers) > 0) {
+        $bootstrapContainers = array_values($oldContainers);
+    } elseif ($shipment->containers->isNotEmpty()) {
+        $bootstrapContainers = $shipment->containers->map(fn ($c) => [
+            'container_number' => $c->container_number ?? '',
+            'container_type' => $c->container_type ?: ($shipment->container_type ?: '40HC'),
+            'size_code' => $c->size_code ?? '',
+            'seal_number' => $c->seal_number ?? '',
+        ])->values()->all();
+    } else {
+        $rawNums = array_values(array_filter(array_map(
+            static fn (string $v): string => strtoupper(trim($v)),
+            preg_split('/[\s,;]+/', (string) ($shipment->container_number ?? '')) ?: []
+        )));
+        $fallbackCount = max((int) ($shipment->container_count ?: 1), count($rawNums), 1);
+        $fallbackType = $shipment->container_type ?: '40HC';
+        $bootstrapContainers = [];
+        for ($i = 0; $i < $fallbackCount; $i++) {
+            $bootstrapContainers[] = [
+                'container_number' => $rawNums[$i] ?? '',
+                'container_type' => $fallbackType,
+                'size_code' => '',
+                'seal_number' => '',
+            ];
+        }
+    }
+
     $defaultEtd = old('etd_origin', $shipment->etd_origin?->format('Y-m-d\TH:i') ?? ($initialSuggestion['etd_origin'] ?? now()->addDays(4)->setTime(18, 0)->format('Y-m-d\TH:i')));
     $defaultEta = old('eta_destination', $shipment->eta_destination?->format('Y-m-d\TH:i') ?? ($initialSuggestion['eta_destination'] ?? ''));
     $defaultCutDoc = old('cutoff_doc_at', $shipment->cutoff_doc_at?->format('Y-m-d\TH:i') ?? ($initialSuggestion['suggested_cutoff_doc_at'] ?? ''));
@@ -39,12 +68,12 @@
 <form action="{{ route('shipments.confirm-booking.store', $shipment) }}" method="POST" class="stack-20" id="confirmBookingForm">
     @csrf
 
-    <!-- Section 1: Booking & Container Details -->
+    <!-- Section 1: Booking & Multi-Container Details -->
     <section class="card">
         <div class="card-header">
             <div>
-                <h2 class="card-title">1. Konfirmasi Booking, Kontainer &amp; Kapal</h2>
-                <p class="card-subtitle">Data resmi dari Booking Confirmation (BC) shipping line / forwarder.</p>
+                <h2 class="card-title">1. Konfirmasi Booking, Daftar Kontainer &amp; Kapal</h2>
+                <p class="card-subtitle">Data resmi dari Booking Confirmation (BC) atau Bill of Lading (B/L) shipping line / forwarder.</p>
             </div>
             <span class="badge badge-info">Tahap 2 dari 7</span>
         </div>
@@ -57,15 +86,15 @@
                 </div>
 
                 <div class="form-field">
-                    <label class="form-label" for="container_number">Nomor Kontainer <span class="req">*</span></label>
-                    <input type="text" name="container_number" id="container_number" class="form-control mono" required
-                           value="{{ old('container_number', $shipment->container_number) }}" placeholder="Contoh: ONEU5512980 (pisahkan koma jika >1)">
+                    <label class="form-label" for="bl_number">Nomor Bill of Lading (B/L)</label>
+                    <input type="text" name="bl_number" id="bl_number" class="form-control mono"
+                           value="{{ old('bl_number', $shipment->bl_number) }}" placeholder="Contoh: 022G553926">
                 </div>
 
                 <div class="form-field">
-                    <label class="form-label" for="bl_number">Nomor Bill of Lading (B/L)</label>
-                    <input type="text" name="bl_number" id="bl_number" class="form-control mono"
-                           value="{{ old('bl_number', $shipment->bl_number) }}" placeholder="Opsional saat konfirmasi awal">
+                    <label class="form-label" for="carrier">Carrier / Shipping Line</label>
+                    <input type="text" name="carrier" id="carrier" class="form-control"
+                           value="{{ old('carrier', $shipment->carrier) }}" placeholder="Contoh: Wan Hai Lines, ONE, Evergreen">
                 </div>
 
                 <div class="form-field">
@@ -90,29 +119,34 @@
                 <div class="form-field">
                     <label class="form-label" for="voyage_number">Nomor Voyage <span class="req">*</span></label>
                     <input type="text" name="voyage_number" id="voyage_number" class="form-control mono" required
-                           value="{{ old('voyage_number', $shipment->voyage_number) }}" placeholder="Contoh: V.2615S">
+                           value="{{ old('voyage_number', $shipment->voyage_number) }}" placeholder="Contoh: S049 / V.2615S">
+                </div>
+            </div>
+
+            <!-- Multi-Container & Seal Repeater -->
+            <div class="container-builder-box" style="margin-top:18px;">
+                <div class="container-builder-head">
+                    <div>
+                        <strong style="font-size:13.5px; color:var(--ink-primary);">Daftar Kontainer &amp; Seal (Bisa Banyak &amp; Campur Tipe) <span style="color:#dc2626;">*</span></strong>
+                        <div class="form-hint">Masukkan 1 baris per kontainer sesuai B/L atau BC (misal <strong>1x20GP + 2x40HC</strong> lengkap dengan nomor kontainer, ISO size, dan nomor seal).</div>
+                    </div>
+                    <div class="container-builder-actions">
+                        <span class="badge badge-ocean mono" id="confirmContainerSummaryBadge" style="font-size:12px; padding:5px 10px;">
+                            Total: {{ count($bootstrapContainers) }} Kontainer · {{ $shipment->container_summary }}
+                        </span>
+                        <button type="button" class="btn btn-secondary btn-sm" id="addContainerRowBtn">+ Tambah Kontainer</button>
+                    </div>
                 </div>
 
-                <div class="form-field">
-                    <label class="form-label" for="carrier">Carrier / Shipping Line</label>
-                    <input type="text" name="carrier" id="carrier" class="form-control"
-                           value="{{ old('carrier', $shipment->carrier) }}">
+                <div class="container-entry-head" aria-hidden="true">
+                    <span>#</span>
+                    <span>Nomor Kontainer *</span>
+                    <span>Tipe Kontainer *</span>
+                    <span>ISO / Size</span>
+                    <span>Nomor Seal</span>
+                    <span style="text-align:right;">Aksi</span>
                 </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="container_type">Tipe Kontainer <span class="req">*</span></label>
-                    <select name="container_type" id="container_type" class="form-select" required>
-                        @foreach(\App\Models\Shipment::CONTAINER_TYPES as $code => $label)
-                            <option value="{{ $code }}" {{ old('container_type', $shipment->container_type) === $code ? 'selected' : '' }}>{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="container_count">Jumlah Kontainer <span class="req">*</span></label>
-                    <input type="number" name="container_count" id="container_count" class="form-control mono" min="1" max="50" required
-                           value="{{ old('container_count', $shipment->container_count) }}">
-                </div>
+                <div class="container-entry-list" id="containersRepeaterList"></div>
             </div>
         </div>
     </section>
@@ -532,6 +566,162 @@
 
     document.getElementById('autoRouteBtn').addEventListener('click', runAutoRoute);
     renderLegs(initialLegs);
+
+    // Multi-Container & Seal Repeater (Stage 2 Confirm Booking)
+    const containerTypes = @json(\App\Models\Shipment::CONTAINER_TYPES);
+    const initialContainers = @json($bootstrapContainers);
+    const containersListEl = document.getElementById('containersRepeaterList');
+    const containerSummaryBadge = document.getElementById('confirmContainerSummaryBadge');
+    const addContainerBtn = document.getElementById('addContainerRowBtn');
+    const sizePlaceholders = {
+        '20GP': '20SD86',
+        '40GP': '40SD86',
+        '40HC': '40SD96',
+        '20RF': '22R1',
+        '40RF': '45R1',
+        '45HC': '45G1',
+        'LCL': 'LCL',
+    };
+
+    let containerRows = (Array.isArray(initialContainers) && initialContainers.length > 0
+        ? initialContainers
+        : [{ container_number: '', container_type: '40HC', size_code: '', seal_number: '' }]
+    ).map(c => ({
+        container_number: c.container_number || '',
+        container_type: c.container_type || '40HC',
+        size_code: c.size_code || '',
+        seal_number: c.seal_number || '',
+    }));
+
+    function containerTypeOptions(selectedCode) {
+        return Object.entries(containerTypes).map(([code, label]) =>
+            `<option value="${code}" ${selectedCode === code ? 'selected' : ''}>${code} — ${label.replace(/\s*\([^)]*\)$/, '')}</option>`
+        ).join('');
+    }
+
+    function updateContainerSummary() {
+        const grouped = new Map();
+        containerRows.forEach(row => {
+            const type = row.container_type || '40HC';
+            grouped.set(type, (grouped.get(type) || 0) + 1);
+        });
+        const parts = Array.from(grouped.entries()).map(([type, qty]) => `${qty}x${type}`);
+        if (containerSummaryBadge) {
+            containerSummaryBadge.textContent = `Total: ${containerRows.length} Kontainer · ${parts.join(' + ')}`;
+        }
+    }
+
+    function renderContainers(focusLast = false) {
+        if (!containersListEl) return;
+        containersListEl.innerHTML = '';
+
+        containerRows.forEach((item, idx) => {
+            const row = document.createElement('div');
+            row.className = 'container-entry-row';
+            const sizePlaceholder = sizePlaceholders[item.container_type] || '40SD96';
+
+            row.innerHTML = `
+                <span class="container-seq-pill">${String(idx + 1).padStart(2, '0')}</span>
+                <div>
+                    <div class="container-mobile-label">Nomor Kontainer *</div>
+                    <input type="text" name="containers[${idx}][container_number]" class="form-control mono ctr-number-input"
+                           maxlength="40" required placeholder="WHSU0246114">
+                </div>
+                <div>
+                    <div class="container-mobile-label">Tipe Kontainer *</div>
+                    <select name="containers[${idx}][container_type]" class="form-select ctr-type-input" required>
+                        ${containerTypeOptions(item.container_type)}
+                    </select>
+                </div>
+                <div>
+                    <div class="container-mobile-label">ISO / Size</div>
+                    <input type="text" name="containers[${idx}][size_code]" class="form-control mono ctr-size-input"
+                           maxlength="20" placeholder="${sizePlaceholder}">
+                </div>
+                <div>
+                    <div class="container-mobile-label">Nomor Seal</div>
+                    <input type="text" name="containers[${idx}][seal_number]" class="form-control mono ctr-seal-input"
+                           maxlength="60" placeholder="WHA3377121">
+                </div>
+                <div style="text-align:right;">
+                    ${containerRows.length > 1
+                        ? `<button type="button" class="btn btn-ghost btn-sm remove-ctr-btn" data-idx="${idx}" style="color:#b91c1c; padding:5px 8px;">Hapus</button>`
+                        : `<span style="font-size:11px; color:var(--ink-muted);">Min. 1</span>`}
+                </div>
+            `;
+
+            const numInput = row.querySelector('.ctr-number-input');
+            const typeSelect = row.querySelector('.ctr-type-input');
+            const sizeInput = row.querySelector('.ctr-size-input');
+            const sealInput = row.querySelector('.ctr-seal-input');
+
+            numInput.value = item.container_number;
+            sizeInput.value = item.size_code;
+            sealInput.value = item.seal_number;
+
+            numInput.addEventListener('input', () => {
+                containerRows[idx].container_number = numInput.value;
+            });
+            numInput.addEventListener('blur', () => {
+                numInput.value = numInput.value.trim().toUpperCase();
+                containerRows[idx].container_number = numInput.value;
+            });
+
+            typeSelect.addEventListener('change', () => {
+                containerRows[idx].container_type = typeSelect.value;
+                sizeInput.placeholder = sizePlaceholders[typeSelect.value] || '40SD96';
+                updateContainerSummary();
+            });
+
+            sizeInput.addEventListener('input', () => {
+                containerRows[idx].size_code = sizeInput.value;
+            });
+            sizeInput.addEventListener('blur', () => {
+                sizeInput.value = sizeInput.value.trim().toUpperCase();
+                containerRows[idx].size_code = sizeInput.value;
+            });
+
+            sealInput.addEventListener('input', () => {
+                containerRows[idx].seal_number = sealInput.value;
+            });
+            sealInput.addEventListener('blur', () => {
+                sealInput.value = sealInput.value.trim().toUpperCase();
+                containerRows[idx].seal_number = sealInput.value;
+            });
+
+            containersListEl.appendChild(row);
+        });
+
+        containersListEl.querySelectorAll('.remove-ctr-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const idx = Number(btn.dataset.idx);
+                if (containerRows.length > 1) {
+                    containerRows.splice(idx, 1);
+                    renderContainers(false);
+                }
+            });
+        });
+
+        updateContainerSummary();
+
+        if (focusLast) {
+            const inputs = containersListEl.querySelectorAll('.ctr-number-input');
+            inputs[inputs.length - 1]?.focus();
+        }
+    }
+
+    addContainerBtn?.addEventListener('click', () => {
+        const lastType = containerRows[containerRows.length - 1]?.container_type || '40HC';
+        containerRows.push({
+            container_number: '',
+            container_type: lastType,
+            size_code: '',
+            seal_number: '',
+        });
+        renderContainers(true);
+    });
+
+    renderContainers(false);
 })();
 </script>
 @endpush

@@ -42,7 +42,7 @@
             <strong>{{ $shipment->display_vessel_name }}</strong> ({{ $shipment->voyage_number ?: 'Voy TBA' }}) ·
             {{ $shipment->carrier ?: 'Carrier TBA' }} ·
             <span class="mono">{{ $shipment->route_chain }}</span> ·
-            {{ $shipment->container_count }}x{{ $shipment->container_type }}
+            <span class="mono">{{ $shipment->container_summary }}</span> ({{ $shipment->containers->count() ?: $shipment->container_count }} CTRS)
         </p>
     </div>
 
@@ -130,7 +130,7 @@
                 </div>
                 <div class="kv-item">
                     <span class="kv-label">Nomor Kontainer</span>
-                    <span class="kv-value mono">{{ $shipment->container_number ?: 'TBA' }}</span>
+                    <span class="kv-value mono">{{ $shipment->container_numbers_display ?: 'TBA' }}</span>
                 </div>
                 <div class="kv-item">
                     <span class="kv-label">Nomor B/L</span>
@@ -138,7 +138,10 @@
                 </div>
                 <div class="kv-item">
                     <span class="kv-label">Spek Kontainer</span>
-                    <span class="kv-value mono">{{ $shipment->container_count }} × {{ $shipment->container_type }}</span>
+                    <span class="kv-value mono">{{ $shipment->container_summary }}</span>
+                    <span style="font-size:12px; color:var(--ink-secondary);">
+                        Total {{ $shipment->containers->count() ?: $shipment->container_count }} Kontainer
+                    </span>
                 </div>
                 <div class="kv-item">
                     <span class="kv-label">Doc Cut-Off (SI/VGM)</span>
@@ -197,6 +200,62 @@
                     @endif
                 </div>
             @endif
+        </div>
+    </section>
+
+    <!-- Multi-Container & Seal Manifest Table -->
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Daftar Kontainer &amp; Seal ({{ $shipment->containers->count() ?: $shipment->container_count }} Kontainer · {{ $shipment->container_summary }})</h2>
+                <p class="card-subtitle">Rincian masing-masing kontainer dalam satu B/L / shipment ini (mendukung kombinasi tipe campuran seperti 20ft &amp; 40ft).</p>
+            </div>
+            <a href="{{ route('shipments.confirm-booking.form', $shipment) }}" class="btn btn-secondary btn-sm">
+                {{ $shipment->status === 'draft' ? 'Input Nomor Kontainer' : 'Edit Kontainer & Seal' }}
+            </a>
+        </div>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width:56px;">#</th>
+                        <th>Nomor Kontainer</th>
+                        <th>Tipe Kontainer</th>
+                        <th>ISO / Size Code</th>
+                        <th>Nomor Seal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($shipment->containers as $ctr)
+                        <tr>
+                            <td class="mono" style="font-weight:700; color:var(--ink-muted);">{{ str_pad((string) $ctr->sequence, 2, '0', STR_PAD_LEFT) }}</td>
+                            <td class="mono" style="font-weight:700;">
+                                @if($ctr->container_number)
+                                    {{ $ctr->container_number }}
+                                @else
+                                    <span class="badge badge-neutral">TBA (Menunggu Konfirmasi Booking)</span>
+                                @endif
+                            </td>
+                            <td>
+                                <span class="badge badge-ocean mono">{{ $ctr->container_type }}</span>
+                                <span style="font-size:12px; color:var(--ink-secondary); margin-left:6px;">
+                                    {{ \App\Models\Shipment::CONTAINER_TYPES[$ctr->container_type] ?? $ctr->container_type }}
+                                </span>
+                            </td>
+                            <td class="mono">{{ $ctr->size_code ?: '-' }}</td>
+                            <td class="mono">{{ $ctr->seal_number ?: '-' }}</td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5">
+                                <div class="empty-state" style="padding:20px;">
+                                    <p style="margin:0;">Belum ada rincian kontainer individual. Klik <strong>Edit Kontainer &amp; Seal</strong> untuk menambahkan.</p>
+                                </div>
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
         </div>
     </section>
 

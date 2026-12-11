@@ -34,8 +34,8 @@
         @if($cur)
             <input type="hidden" name="status" value="{{ $cur }}">
         @endif
-        <input type="search" name="q" value="{{ request('q') }}" class="form-control" style="width:270px; padding:7px 12px;"
-               placeholder="Cari Booking, Container, Vessel, Part No, PO..." id="shipmentSearchInput">
+        <input type="search" name="q" value="{{ request('q') }}" class="form-control" style="width:280px; padding:7px 12px;"
+               placeholder="Cari Booking, B/L, Container, Seal, Vessel, Part..." id="shipmentSearchInput">
         <button type="submit" class="btn btn-secondary btn-sm">Cari</button>
         @if(request('q'))
             <a href="{{ route('shipments.index', $cur ? ['status' => $cur] : []) }}" class="btn btn-ghost btn-sm">Reset</a>
@@ -81,10 +81,10 @@
                         <td>
                             <div style="font-weight:600;">{{ $shipment->display_vessel_name }}</div>
                             <div style="font-size:12px; color:var(--ink-muted);">{{ $shipment->carrier ?: '-' }} · {{ $shipment->voyage_number ?: 'Voy TBA' }}</div>
-                            <div class="mono" style="font-size:11.5px; color:var(--ink-secondary); margin-top:2px;">
-                                {{ $shipment->container_count }}x{{ $shipment->container_type }}
-                                @if($shipment->container_number)
-                                    · {{ \Illuminate\Support\Str::limit($shipment->container_number, 24) }}
+                            <div class="mono" style="font-size:11.5px; color:var(--ink-secondary); margin-top:2px;" title="{{ $shipment->container_numbers_display ?: '' }}">
+                                <strong>{{ $shipment->container_summary }}</strong>
+                                @if($shipment->container_numbers_display)
+                                    · {{ \Illuminate\Support\Str::limit($shipment->container_numbers_display, 26) }}
                                 @endif
                             </div>
                         </td>

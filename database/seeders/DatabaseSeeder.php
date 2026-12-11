@@ -7,6 +7,7 @@ use App\Models\Port;
 use App\Models\RouteTemplate;
 use App\Models\RouteTemplateLeg;
 use App\Models\Shipment;
+use App\Models\ShipmentContainer;
 use App\Models\ShipmentLeg;
 use App\Models\ShipmentPart;
 use App\Models\Vessel;
@@ -315,8 +316,8 @@ class DatabaseSeeder extends Seeder
         ]);
         ShipmentPart::create(['shipment_id' => $s2->id, 'part_id' => $parts['PN-STL-SUS304']->id, 'po_number' => 'PO-IMP-2026-4418', 'invoice_number' => 'INV-BAO-7741', 'quantity' => 36, 'unit' => 'ROLL', 'package_count' => 36, 'package_type' => 'Steel Coil', 'gross_weight_kg' => 45000, 'cbm' => 42.0, 'confirmation_status' => 'loaded']);
         ShipmentPart::create(['shipment_id' => $s2->id, 'part_id' => $parts['PN-PCB-M880']->id, 'po_number' => 'PO-IMP-2026-4419', 'invoice_number' => 'INV-APX-3109', 'quantity' => 1500, 'unit' => 'PCS', 'package_count' => 30, 'package_type' => 'Carton', 'gross_weight_kg' => 680, 'cbm' => 5.5, 'confirmation_status' => 'loaded']);
-        $logger->log($s2, 'draft_created', 'Draft Booking Dibuat', 'Booking 3x40HC raw material coil dari Shanghai.', null, 'draft', 'Shanghai Yangshan', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subDays(15));
-        $logger->log($s2, 'booking_confirmed', 'Konfirmasi Booking Kontainer', 'Booking EGLV14260098412 dan 3 kontainer terkonfirmasi.', 'draft', 'booking_confirmed', 'Shanghai Yangshan', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subDays(13));
+        $logger->log($s2, 'draft_created', 'Draft Booking Dibuat', 'Booking 1x20GP + 2x40HC raw material coil dari Shanghai.', null, 'draft', 'Shanghai Yangshan', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subDays(15));
+        $logger->log($s2, 'booking_confirmed', 'Konfirmasi Booking Kontainer', 'Booking EGLV14260098412 dan 3 kontainer (1x20GP + 2x40HC) terkonfirmasi.', 'draft', 'booking_confirmed', 'Shanghai Yangshan', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subDays(13));
         $logger->log($s2, 'part_list_confirmed', 'Konfirmasi Part List', 'Part list 36 roll SUS304 + 1500 PCB dikonfirmasi.', 'booking_confirmed', 'part_confirmed', 'Shanghai Yangshan', 'manual', 'Budi Santoso (PPIC)', [], $now->copy()->subDays(10));
         $logger->log($s2, 'schedule_updated', 'Revisi ETA karena Port Congestion', 'Carrier menerbitkan notice revisi ETA Tanjung Priok mundur +3 hari.', 'in_transit', 'in_transit', 'Singapore PSA Hub', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subHours(16));
 
@@ -562,18 +563,18 @@ class DatabaseSeeder extends Seeder
             'vessel_name' => 'MV ONE Apus',
             'voyage_number' => 'V.2615S',
             'carrier' => 'ONE (Ocean Network Express)',
-            'container_type' => '40HC',
-            'container_count' => 1,
+            'container_type' => '20GP',
+            'container_count' => 3,
             'origin_port_id' => $ports['JPNGO']->id,
             'destination_port_id' => $ports['IDSUB']->id,
             'route_summary' => 'JPNGO → IDSUB (Draft)',
             'etd_origin' => $now->copy()->addDays(7)->setTime(18, 0),
             'status' => Shipment::STATUS_DRAFT,
             'auto_status_enabled' => true,
-            'notes' => 'Rencana import pompa hidrolik & valve untuk Plant Surabaya. Menunggu nomor booking dari forwarder.',
+            'notes' => 'Rencana import pompa hidrolik & valve untuk Plant Surabaya (1x20GP + 2x40HC). Menunggu nomor booking dari forwarder.',
             'created_by_name' => 'Rina Kartika (Exim)',
         ]);
-        $logger->log($s8, 'draft_created', 'Draft Booking Shipment Dibuat', 'Rencana booking 1x40HC Nagoya ke Surabaya dibuat, menunggu konfirmasi forwarder.', null, 'draft', 'Nagoya Port', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subHours(5));
+        $logger->log($s8, 'draft_created', 'Draft Booking Shipment Dibuat', 'Rencana booking 1x20GP + 2x40HC Nagoya ke Surabaya dibuat, menunggu konfirmasi forwarder.', null, 'draft', 'Nagoya Port', 'manual', 'Rina Kartika (Exim)', [], $now->copy()->subHours(5));
 
         // ------------------------------------------------------------------
         // SHIPMENT 9: COMPLETED (Riwayat Lengkap Selesai)
@@ -613,6 +614,60 @@ class DatabaseSeeder extends Seeder
         ShipmentPart::create(['shipment_id' => $s9->id, 'part_id' => $parts['PN-PMP-VANE22']->id, 'po_number' => 'PO-IMP-2026-4210', 'invoice_number' => 'INV-NCH-2091', 'quantity' => 85, 'unit' => 'UNIT', 'package_count' => 17, 'package_type' => 'Wooden Crate', 'gross_weight_kg' => 2350, 'cbm' => 14.5, 'confirmation_status' => 'received']);
         ShipmentPart::create(['shipment_id' => $s9->id, 'part_id' => $parts['PN-HYD-772V']->id, 'po_number' => 'PO-IMP-2026-4211', 'invoice_number' => 'INV-YUK-881', 'quantity' => 220, 'unit' => 'PCS', 'package_count' => 11, 'package_type' => 'Carton', 'gross_weight_kg' => 980, 'cbm' => 5.1, 'confirmation_status' => 'received']);
         $logger->log($s9, 'status_changed', 'Material Diterima di Warehouse (Completed)', 'Seluruh part number telah diverifikasi & masuk stok gudang Cikarang.', 'warehouse_delivery', 'completed', 'Cikarang Bonded Warehouse (KIIC)', 'manual', 'Hendra (Warehouse)', [], $now->copy()->subDays(8));
+
+        // ------------------------------------------------------------------
+        // MULTI-CONTAINER DETAILS (Supporting Mixed Container Types per B/L)
+        // ------------------------------------------------------------------
+        $seededContainers = [
+            $s1->id => [
+                ['container_number' => 'ONEU5421980', 'container_type' => '40HC', 'size_code' => '40SD96', 'seal_number' => 'ONEA881201'],
+                ['container_number' => 'ONEZ8841203', 'container_type' => '40HC', 'size_code' => '40SD96', 'seal_number' => 'ONEA881202'],
+            ],
+            // Mixed container spec: 1x20GP + 2x40HC (3 CTRS in 1 Shipment)
+            $s2->id => [
+                ['container_number' => 'EGHU9341201', 'container_type' => '20GP', 'size_code' => '20SD86', 'seal_number' => 'EGV774101'],
+                ['container_number' => 'EGHU9341202', 'container_type' => '40HC', 'size_code' => '40SD96', 'seal_number' => 'EGV774102'],
+                ['container_number' => 'EGHU9341203', 'container_type' => '40HC', 'size_code' => '40SD96', 'seal_number' => 'EGV774103'],
+            ],
+            $s3->id => [
+                ['container_number' => 'MSKU7719042', 'container_type' => '40GP', 'size_code' => '40SD86', 'seal_number' => 'MLKR441092'],
+            ],
+            $s4->id => [
+                ['container_number' => 'CSNU4102931', 'container_type' => '20GP', 'size_code' => '20SD86', 'seal_number' => 'COS883101'],
+                ['container_number' => 'CSNU4102932', 'container_type' => '20GP', 'size_code' => '20SD86', 'seal_number' => 'COS883102'],
+            ],
+            $s5->id => [
+                ['container_number' => 'SITU2981140', 'container_type' => '20GP', 'size_code' => '20SD86', 'seal_number' => 'STC550912'],
+            ],
+            $s6->id => [
+                ['container_number' => 'CMAU6610294', 'container_type' => '40HC', 'size_code' => '40SD96', 'seal_number' => 'CMA990421'],
+            ],
+            $s7->id => [
+                ['container_number' => 'EGHU7740199', 'container_type' => '40GP', 'size_code' => '40SD86', 'seal_number' => 'EGV332910'],
+            ],
+            // Draft Booking with planned mixed container slots (ready for Stage 2 input)
+            $s8->id => [
+                ['container_number' => null, 'container_type' => '20GP', 'size_code' => null, 'seal_number' => null],
+                ['container_number' => null, 'container_type' => '40HC', 'size_code' => null, 'seal_number' => null],
+                ['container_number' => null, 'container_type' => '40HC', 'size_code' => null, 'seal_number' => null],
+            ],
+            $s9->id => [
+                ['container_number' => 'ONEU4108876', 'container_type' => '40GP', 'size_code' => '40SD86', 'seal_number' => 'ONEA640811'],
+            ],
+        ];
+
+        foreach ($seededContainers as $shipmentId => $rows) {
+            foreach ($rows as $idx => $row) {
+                ShipmentContainer::create([
+                    'shipment_id' => $shipmentId,
+                    'sequence' => $idx + 1,
+                    'container_number' => $row['container_number'],
+                    'container_type' => $row['container_type'],
+                    'size_code' => $row['size_code'],
+                    'seal_number' => $row['seal_number'],
+                ]);
+            }
+        }
 
         // Run automation engine once to generate realistic initial alerts!
         $automation->syncAllActive('seeder_init');

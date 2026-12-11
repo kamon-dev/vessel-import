@@ -260,4 +260,143 @@ class VesselImportWorkflowTest extends TestCase
         ])->assertUnprocessable()
             ->assertJsonValidationErrors(['code', 'latitude']);
     }
+
+    public function test_shipment_supports_multiple_mixed_container_types_and_seals(): void
+    {
+        $origin = Port::where('code', 'CNSZX')->firstOrFail();
+        $dest = Port::where('code', 'IDSUB')->firstOrFail();
+
+        // 1. Draft Booking with mixed container specs (1x20GP + 2x40HC = 3 planned containers)
+        $this->post(route('shipments.store'), [
+            'vessel_name' => 'WAN HAI 352',
+            'voyage_number' => 'S049',
+            'carrier' => 'Wan Hai Lines',
+            'container_specs' => [
+                ['container_type' => '20GP', 'quantity' => 1],
+                ['container_type' => '40HC', 'quantity' => 2],
+            ],
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'etd_origin' => now()->addDays(4)->format('Y-m-d\TH:i'),
+            'warehouse_name' => 'Surabaya Bonded Warehouse',
+            'auto_status_enabled' => true,
+        ])->assertRedirect();
+
+        $shipment = Shipment::with('containers')->where('voyage_number', 'S049')->firstOrFail();
+        $this->assertEquals(3, $shipment->container_count);
+        $this->assertCount(3, $shipment->containers);
+        $this->assertEquals('1x20GP + 2x40HC', $shipment->container_summary);
+
+        // Confirm Booking form shows pre-populated planned summary
+        $this->get(route('shipments.confirm-booking.form', $shipment))
+            ->assertOk()
+            ->assertSee('1x20GP + 2x40HC')
+            ->assertSee('Daftar Kontainer');
+
+        // 2. Confirm Booking with 3 individual containers, ISO codes & seal numbers (modeled on B/L 022G553926)
+        $etd = now()->addDays(4)->setTime(18, 0);
+        $eta = now()->addDays(11)->setTime(12, 0);
+
+        $this->post(route('shipments.confirm-booking.store', $shipment), [
+            'booking_number' => 'WHL022G553926',
+            'bl_number' => '022G553926',
+            'vessel_name' => 'WAN HAI 352',
+            'voyage_number' => 'S049',
+            'carrier' => 'Wan Hai Lines',
+            'containers' => [
+                [
+                    'container_number' => 'whsu0246114',
+                    'container_type' => '20GP',
+                    'size_code' => '20sd86',
+                    'seal_number' => 'wha3377121',
+                ],
+                [
+                    'container_number' => 'WHSU5729985',
+                    'container_type' => '40HC',
+                    'size_code' => '40SD96',
+                    'seal_number' => 'WHA3379600',
+                ],
+                [
+                    'container_number' => 'WHSU8245238',
+                    'container_type' => '40HC',
+                    'size_code' => '40SD96',
+                    'seal_number' => 'WHA3379570',
+                ],
+            ],
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'cutoff_doc_at' => now()->addDays(1)->format('Y-m-d\TH:i'),
+            'cutoff_cy_at' => now()->addDays(2)->format('Y-m-d\TH:i'),
+            'free_storage_start' => now()->addDays(12)->format('Y-m-d'),
+            'free_storage_end' => now()->addDays(18)->format('Y-m-d'),
+            'warehouse_name' => 'Surabaya Bonded Warehouse',
+            'etd_origin' => $etd->format('Y-m-d\TH:i'),
+            'eta_destination' => $eta->format('Y-m-d\TH:i'),
+            'auto_status_enabled' => true,
+            'legs' => [
+                [
+                    'from_port_id' => $origin->id,
+                    'to_port_id' => $dest->id,
+                    'leg_type' => 'main',
+                    'etd' => $etd->format('Y-m-d\TH:i'),
+                    'eta' => $eta->format('Y-m-d\TH:i'),
+                ],
+            ],
+        ])->assertRedirect();
+
+        $shipment->refresh()->load('containers');
+        $this->assertEquals(3, $shipment->container_count);
+        $this->assertEquals('1x20GP + 2x40HC', $shipment->container_summary);
+        $this->assertEquals('WHSU0246114, WHSU5729985, WHSU8245238', $shipment->container_numbers_display);
+        $this->assertDatabaseHas('shipment_containers', [
+            'shipment_id' => $shipment->id,
+            'container_number' => 'WHSU0246114',
+            'container_type' => '20GP',
+            'size_code' => '20SD86',
+            'seal_number' => 'WHA3377121',
+        ]);
+        $this->assertDatabaseHas('shipment_containers', [
+            'shipment_id' => $shipment->id,
+            'container_number' => 'WHSU8245238',
+            'container_type' => '40HC',
+            'size_code' => '40SD96',
+            'seal_number' => 'WHA3379570',
+        ]);
+
+        // 3. Detail view displays all 3 containers, ISO sizes & seals
+        $this->get(route('shipments.show', $shipment))
+            ->assertOk()
+            ->assertSee('1x20GP + 2x40HC')
+            ->assertSee('WHSU0246114')
+            ->assertSee('WHSU5729985')
+            ->assertSee('WHSU8245238')
+            ->assertSee('20SD86')
+            ->assertSee('40SD96')
+            ->assertSee('WHA3377121')
+            ->assertSee('WHA3379600')
+            ->assertSee('WHA3379570');
+
+        // 4. Index search finds shipment by container number, seal number, or B/L number
+        $this->get(route('shipments.index', ['q' => 'WHSU5729985']))
+            ->assertOk()
+            ->assertSee($shipment->shipment_code)
+            ->assertSee('1x20GP + 2x40HC');
+
+        $this->get(route('shipments.index', ['q' => 'WHA3379570']))
+            ->assertOk()
+            ->assertSee($shipment->shipment_code);
+
+        $this->get(route('shipments.index', ['q' => '022G553926']))
+            ->assertOk()
+            ->assertSee($shipment->shipment_code);
+
+        // 5. Monitoring JSON feed reports mixed spec & individual container list
+        $this->getJson(route('api.monitoring.feed'))
+            ->assertOk()
+            ->assertJsonFragment([
+                'shipment_code' => $shipment->shipment_code,
+                'container_spec' => '1x20GP + 2x40HC',
+                'containers_count' => 3,
+            ]);
+    }
 }

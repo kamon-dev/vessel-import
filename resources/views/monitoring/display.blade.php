@@ -795,6 +795,9 @@
                 <div class="focus-box">
                     <div class="focus-box-label">Kontainer / Booking</div>
                     <div class="focus-box-val mono">${item.container_spec} · ${item.booking_number}</div>
+                    ${item.container_number && item.container_number !== 'TBA'
+                        ? `<div class="mono" style="font-size:10.5px; color:var(--tv-ink-sub); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${item.container_number}">${item.container_number}</div>`
+                        : ''}
                 </div>
                 <div class="focus-box">
                     <div class="focus-box-label">${item.atd_formatted ? 'ATD Aktual' : 'ETD Origin'}</div>
@@ -857,7 +860,7 @@
                     </td>
                     <td class="mono" style="font-size:12px;">
                         <div style="font-weight:700;">${item.container_spec}</div>
-                        <div style="font-size:11px; color:var(--tv-ink-sub); max-width:155px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${item.container_number}</div>
+                        <div style="font-size:11px; color:var(--tv-ink-sub); max-width:165px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${item.container_number}">${item.container_number}</div>
                     </td>
                     <td class="mono" style="font-weight:700; color:#67e8f9; font-size:12px;">${item.route_chain}</td>
                     <td class="mono" style="font-size:12px; white-space:nowrap;">

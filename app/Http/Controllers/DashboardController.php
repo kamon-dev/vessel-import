@@ -13,7 +13,7 @@ class DashboardController extends Controller
 {
     public function index(): View
     {
-        $activeShipments = Shipment::with(['originPort', 'destinationPort', 'legs.fromPort', 'legs.toPort', 'parts.part', 'activeAlerts'])
+        $activeShipments = Shipment::with(['originPort', 'destinationPort', 'containers', 'legs.fromPort', 'legs.toPort', 'parts.part', 'activeAlerts'])
             ->whereNotIn('status', [Shipment::STATUS_COMPLETED, Shipment::STATUS_CANCELLED])
             ->orderByDesc('is_delayed')
             ->orderBy('eta_destination')

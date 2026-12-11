@@ -88,7 +88,7 @@
                                 </div>
                                 <div style="font-weight:600; font-size:12px; margin-top:2px;">{{ $shipment->display_vessel_name }} <span style="color:var(--ink-muted); font-weight:500;">{{ $shipment->voyage_number }}</span></div>
                                 <div class="mono" style="font-size:11px; color:var(--ink-muted);">
-                                    {{ $shipment->booking_number ?: 'Draft' }} · {{ $shipment->container_count }}x{{ $shipment->container_type }}
+                                    {{ $shipment->booking_number ?: 'Draft' }} · {{ $shipment->container_summary }}
                                 </div>
                             </td>
                             <td style="padding:10px 11px; min-width:138px;">

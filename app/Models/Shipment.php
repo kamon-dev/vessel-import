@@ -10,15 +10,25 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Shipment extends Model
 {
     public const STATUS_DRAFT = 'draft';
+
     public const STATUS_BOOKING_CONFIRMED = 'booking_confirmed';
+
     public const STATUS_PART_CONFIRMED = 'part_confirmed';
+
     public const STATUS_DEPARTED = 'departed';
+
     public const STATUS_IN_TRANSIT = 'in_transit';
+
     public const STATUS_TRANSSHIPMENT = 'transshipment';
+
     public const STATUS_ARRIVED_POD = 'arrived_pod';
+
     public const STATUS_CUSTOMS_CLEARANCE = 'customs_clearance';
+
     public const STATUS_WAREHOUSE_DELIVERY = 'warehouse_delivery';
+
     public const STATUS_COMPLETED = 'completed';
+
     public const STATUS_CANCELLED = 'cancelled';
 
     public const STATUSES = [
@@ -91,10 +101,12 @@ class Shipment extends Model
     ];
 
     public const CONTAINER_TYPES = [
-        '20GP' => '20ft General Purpose (20GP)',
-        '40GP' => '40ft General Purpose (40GP)',
-        '40HC' => '40ft High Cube (40HC)',
+        '20GP' => '20ft General Purpose (20GP / 20SD)',
+        '40GP' => '40ft General Purpose (40GP / 40SD)',
+        '40HC' => '40ft High Cube (40HC / 40SD96)',
+        '20RF' => '20ft Reefer (20RF)',
         '40RF' => '40ft Reefer (40RF)',
+        '45HC' => '45ft High Cube (45HC)',
         'LCL' => 'LCL Consolidated Cargo',
     ];
 
@@ -177,6 +189,11 @@ class Shipment extends Model
         return $this->belongsTo(RouteTemplate::class);
     }
 
+    public function containers(): HasMany
+    {
+        return $this->hasMany(ShipmentContainer::class)->orderBy('sequence');
+    }
+
     public function legs(): HasMany
     {
         return $this->hasMany(ShipmentLeg::class)->orderBy('sequence');
@@ -227,6 +244,79 @@ class Shipment extends Model
     public function getDisplayVesselNameAttribute(): string
     {
         return $this->vessel_name ?: ($this->vessel?->name ?? 'TBA Vessel');
+    }
+
+    /**
+     * Human-readable multi-type container spec summary (e.g. "1x20GP + 2x40HC").
+     */
+    public function getContainerSummaryAttribute(): string
+    {
+        $containers = $this->relationLoaded('containers') ? $this->containers : $this->containers()->get();
+
+        if ($containers->isEmpty()) {
+            return "{$this->container_count}x{$this->container_type}";
+        }
+
+        $countsByType = [];
+        foreach ($containers as $container) {
+            $type = $container->container_type ?: '40HC';
+            $countsByType[$type] = ($countsByType[$type] ?? 0) + 1;
+        }
+
+        $parts = [];
+        foreach ($countsByType as $type => $qty) {
+            $parts[] = "{$qty}x{$type}";
+        }
+
+        return implode(' + ', $parts);
+    }
+
+    /**
+     * Comma-separated list of all assigned container numbers.
+     */
+    public function getContainerNumbersDisplayAttribute(): ?string
+    {
+        $containers = $this->relationLoaded('containers') ? $this->containers : $this->containers()->get();
+
+        if ($containers->isNotEmpty()) {
+            $numbers = $containers
+                ->pluck('container_number')
+                ->filter(static fn (?string $num): bool => $num !== null && trim($num) !== '')
+                ->values()
+                ->all();
+
+            if (! empty($numbers)) {
+                return implode(', ', $numbers);
+            }
+        }
+
+        return $this->container_number ?: null;
+    }
+
+    /**
+     * Keep legacy summary columns on shipments table in sync with shipment_containers rows.
+     */
+    public function syncContainerSummary(): void
+    {
+        $containers = $this->containers()->get();
+
+        if ($containers->isEmpty()) {
+            return;
+        }
+
+        $numbers = $containers
+            ->pluck('container_number')
+            ->filter(static fn (?string $num): bool => $num !== null && trim($num) !== '')
+            ->values()
+            ->all();
+
+        $joinedNumbers = ! empty($numbers) ? mb_substr(implode(', ', $numbers), 0, 160) : null;
+
+        $this->update([
+            'container_count' => $containers->count(),
+            'container_type' => $containers->first()->container_type ?: $this->container_type,
+            'container_number' => $joinedNumbers,
+        ]);
     }
 
     public function effectiveEtd(): ?Carbon

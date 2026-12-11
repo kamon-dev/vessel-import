@@ -60,19 +60,31 @@
                        value="{{ old('voyage_number') }}" placeholder="Contoh: V.2618S">
             </div>
 
-            <div class="form-field">
-                <label class="form-label" for="container_type">Tipe Kontainer <span class="req">*</span></label>
-                <select name="container_type" id="container_type" class="form-select" required>
-                    @foreach(\App\Models\Shipment::CONTAINER_TYPES as $code => $label)
-                        <option value="{{ $code }}" {{ old('container_type', '40HC') === $code ? 'selected' : '' }}>{{ $label }}</option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="container_count">Jumlah Kontainer <span class="req">*</span></label>
-                <input type="number" name="container_count" id="container_count" class="form-control mono"
-                       min="1" max="50" value="{{ old('container_count', 1) }}" required>
+            @php
+                $initialContainerSpecs = old('container_specs');
+                if (! is_array($initialContainerSpecs) || count($initialContainerSpecs) === 0) {
+                    $initialContainerSpecs = [[
+                        'container_type' => old('container_type', '40HC'),
+                        'quantity' => (int) old('container_count', 1),
+                    ]];
+                }
+            @endphp
+            <div class="form-field full">
+                <div class="container-builder-box">
+                    <div class="container-builder-head">
+                        <div>
+                            <label class="form-label" style="margin:0;">Komposisi Kontainer (Bisa Banyak &amp; Campur Tipe) <span class="req">*</span></label>
+                            <div class="form-hint">Contoh B/L campuran: baris 1 = <strong>1 × 20GP</strong>, baris 2 = <strong>2 × 40HC</strong>. Slot kontainer akan otomatis disiapkan di Tahap 2.</div>
+                        </div>
+                        <div class="container-builder-actions">
+                            <span class="badge badge-ocean mono" id="draftContainerSummaryBadge" style="font-size:12px; padding:5px 10px;">
+                                Total: 1 Kontainer · 1x40HC
+                            </span>
+                            <button type="button" class="btn btn-secondary btn-sm" id="addContainerSpecBtn">+ Tambah Tipe Kontainer</button>
+                        </div>
+                    </div>
+                    <div class="container-spec-list" id="containerSpecsList"></div>
+                </div>
             </div>
 
             <div class="form-field">
@@ -209,5 +221,104 @@
             },
         });
     });
+
+    // Multi-Type Container Specs Repeater (Stage 1 Draft Booking)
+    (function () {
+        const containerTypes = @json(\App\Models\Shipment::CONTAINER_TYPES);
+        const initialSpecs = @json(array_values($initialContainerSpecs));
+        const listEl = document.getElementById('containerSpecsList');
+        const summaryBadge = document.getElementById('draftContainerSummaryBadge');
+        const addBtn = document.getElementById('addContainerSpecBtn');
+        if (!listEl) return;
+
+        let specs = initialSpecs.map(s => ({
+            container_type: s.container_type || '40HC',
+            quantity: Math.max(1, parseInt(s.quantity, 10) || 1),
+        }));
+
+        function typeOptions(selectedCode) {
+            return Object.entries(containerTypes).map(([code, label]) =>
+                `<option value="${code}" ${selectedCode === code ? 'selected' : ''}>${label}</option>`
+            ).join('');
+        }
+
+        function updateSummary() {
+            let total = 0;
+            const grouped = new Map();
+            specs.forEach(s => {
+                const qty = Math.max(1, parseInt(s.quantity, 10) || 1);
+                total += qty;
+                grouped.set(s.container_type, (grouped.get(s.container_type) || 0) + qty);
+            });
+            const parts = Array.from(grouped.entries()).map(([type, qty]) => `${qty}x${type}`);
+            if (summaryBadge) {
+                summaryBadge.textContent = `Total: ${total} Kontainer · ${parts.join(' + ')}`;
+            }
+        }
+
+        function renderSpecs() {
+            listEl.innerHTML = '';
+            specs.forEach((spec, idx) => {
+                const row = document.createElement('div');
+                row.className = 'container-spec-row';
+                row.innerHTML = `
+                    <span class="container-seq-pill">${String(idx + 1).padStart(2, '0')}</span>
+                    <div>
+                        <div class="container-mobile-label">Tipe Kontainer</div>
+                        <select name="container_specs[${idx}][container_type]" class="form-select spec-type-input" required>
+                            ${typeOptions(spec.container_type)}
+                        </select>
+                    </div>
+                    <div>
+                        <div class="container-mobile-label">Jumlah (Unit)</div>
+                        <input type="number" name="container_specs[${idx}][quantity]" class="form-control mono spec-qty-input"
+                               min="1" max="50" value="${spec.quantity}" required placeholder="Qty">
+                    </div>
+                    <div style="text-align:right;">
+                        ${specs.length > 1
+                            ? `<button type="button" class="btn btn-ghost btn-sm remove-spec-btn" data-idx="${idx}" style="color:#b91c1c;">Hapus</button>`
+                            : `<span style="font-size:11.5px; color:var(--ink-muted); padding:0 8px;">Min. 1</span>`}
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+
+            listEl.querySelectorAll('.spec-type-input').forEach((sel, idx) => {
+                sel.addEventListener('change', () => {
+                    specs[idx].container_type = sel.value;
+                    updateSummary();
+                });
+            });
+
+            listEl.querySelectorAll('.spec-qty-input').forEach((inp, idx) => {
+                inp.addEventListener('input', () => {
+                    specs[idx].quantity = Math.max(1, parseInt(inp.value, 10) || 1);
+                    updateSummary();
+                });
+            });
+
+            listEl.querySelectorAll('.remove-spec-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = Number(btn.dataset.idx);
+                    if (specs.length > 1) {
+                        specs.splice(idx, 1);
+                        renderSpecs();
+                    }
+                });
+            });
+
+            updateSummary();
+        }
+
+        addBtn?.addEventListener('click', () => {
+            const usedTypes = new Set(specs.map(s => s.container_type));
+            const preferredOrder = ['20GP', '40HC', '40GP', '20RF', '40RF', '45HC', 'LCL'];
+            const nextType = preferredOrder.find(t => !usedTypes.has(t)) || '40HC';
+            specs.push({ container_type: nextType, quantity: 1 });
+            renderSpecs();
+        });
+
+        renderSpecs();
+    })();
 </script>
 @endpush
