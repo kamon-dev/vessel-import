@@ -16,6 +16,134 @@
 </div>
 
 <div class="stack-20">
+    <!-- Master Contract Liners (Main / Sub Nomination) -->
+    <div class="grid-main-side" id="contract-liners">
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Daftar Contract Liner ({{ $contractLiners->count() }})</h2>
+                    <p class="card-subtitle">Acuan prioritas saran shipment pada Draft Booking (Main Contract di urutan teratas, diikuti Sub Contract).</p>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Nomination</th>
+                            <th>Rute (POL / Transit / POD)</th>
+                            <th>Liner &amp; Service</th>
+                            <th>Shipper / Consignee</th>
+                            <th style="text-align:right;">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($contractLiners as $cl)
+                            <tr>
+                                <td>
+                                    <span class="badge {{ $cl->nomination === 'main' ? 'badge-success' : 'badge-amber' }}">
+                                        {{ strtoupper($cl->nomination) }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <div class="mono" style="font-weight:700; color:var(--accent-primary);">{{ $cl->route_chain }}</div>
+                                    <div style="font-size:11.5px; color:var(--ink-muted);">
+                                        {{ $cl->originPort?->name }} &rarr; {{ $cl->destinationPort?->name }} ({{ $cl->transship_display }})
+                                    </div>
+                                </td>
+                                <td>
+                                    <div style="font-weight:700;">{{ $cl->carrier }}</div>
+                                    <div class="mono" style="font-size:11.5px; color:var(--ink-muted);">{{ $cl->service_name ?: '-' }}</div>
+                                </td>
+                                <td style="font-size:12px;">
+                                    <div>{{ $cl->shipper ?: '-' }}{{ $cl->shipper_country ? ' ('.$cl->shipper_country.')' : '' }}</div>
+                                    <div style="font-size:11.5px; color:var(--ink-muted);">Consignee: {{ $cl->consignee ?: '-' }}</div>
+                                </td>
+                                <td style="text-align:right;">
+                                    <form action="{{ route('master.contract-liners.destroy', $cl) }}" method="POST" style="margin:0;">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-ghost btn-sm" style="color:#b91c1c;">Hapus</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="5" style="text-align:center; color:var(--ink-muted); padding:20px;">
+                                    Belum ada data Contract Liner.
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">+ Tambah Contract Liner</h2>
+                    <p class="card-subtitle">Tambahkan kontrak Main atau Sub untuk rute tertentu.</p>
+                </div>
+            </div>
+            <form action="{{ route('master.contract-liners.store') }}" method="POST" class="card-body" style="display:flex; flex-direction:column; gap:12px;">
+                @csrf
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-label" for="cl_carrier">Liner / Carrier <span class="req">*</span></label>
+                        <input type="text" name="carrier" id="cl_carrier" class="form-control" required placeholder="ONE / Evergreen / OOCL / Wan Hai">
+                    </div>
+                    <div class="form-field">
+                        <label class="form-label" for="cl_nomination">Nomination <span class="req">*</span></label>
+                        <select name="nomination" id="cl_nomination" class="form-select" required>
+                            <option value="main">Main Contract</option>
+                            <option value="sub">Sub Contract</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-field">
+                    <label class="form-label" for="cl_origin_port_id">Port of Loading (POL) <span class="req">*</span></label>
+                    <select name="origin_port_id" id="cl_origin_port_id" class="form-select" required>
+                        @foreach($ports->whereIn('port_type', ['origin', 'hub']) as $p)
+                            <option value="{{ $p->id }}">{{ $p->code }} - {{ $p->name }} ({{ $p->country }})</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label class="form-label" for="cl_transship_port_id">Transship Port (Kosongkan jika Direct)</label>
+                    <select name="transship_port_id" id="cl_transship_port_id" class="form-select">
+                        <option value="">-- DIRECT --</option>
+                        @foreach($ports as $p)
+                            <option value="{{ $p->id }}">{{ $p->code }} - {{ $p->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label class="form-label" for="cl_destination_port_id">Port of Discharge (POD) <span class="req">*</span></label>
+                    <select name="destination_port_id" id="cl_destination_port_id" class="form-select" required>
+                        @foreach($ports->whereIn('port_type', ['destination', 'hub']) as $p)
+                            <option value="{{ $p->id }}" {{ $p->code === 'IDSUB' ? 'selected' : '' }}>{{ $p->code }} - {{ $p->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-label" for="cl_service_name">Service Name</label>
+                        <input type="text" name="service_name" id="cl_service_name" class="form-control mono" placeholder="CIM / JPI / SI8">
+                    </div>
+                    <div class="form-field">
+                        <label class="form-label" for="cl_shipper">Shipper</label>
+                        <input type="text" name="shipper" id="cl_shipper" class="form-control" placeholder="Sankyu HK / TASCO">
+                    </div>
+                </div>
+                <div class="form-field">
+                    <label class="form-label" for="cl_consignee">Consignee</label>
+                    <input type="text" name="consignee" id="cl_consignee" class="form-control" value="YEMI" placeholder="YEMI">
+                </div>
+                <button type="submit" class="btn btn-primary">Simpan Contract Liner</button>
+            </form>
+        </section>
+    </div>
+
     <!-- Master Ports (POL / Transit Hub / POD) -->
     <div class="grid-main-side">
         <section class="card">

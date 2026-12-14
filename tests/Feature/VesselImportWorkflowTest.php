@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ContractLiner;
 use App\Models\Part;
 use App\Models\Port;
 use App\Models\RouteTemplate;
@@ -620,8 +621,7 @@ class VesselImportWorkflowTest extends TestCase
             ->assertExitCode(0);
 
         // 5. Voyage progress reflects actual AIS location near origin instead of elapsed time schedule_progress
-        $hkhkg = Port::create([
-            'code' => 'HKHKG',
+        $hkhkg = Port::firstOrCreate(['code' => 'HKHKG'], [
             'name' => 'Hong Kong Port',
             'country' => 'Hong Kong',
             'port_type' => 'origin',
@@ -765,5 +765,132 @@ class VesselImportWorkflowTest extends TestCase
 
         $this->assertSame('IDTPP', $byCode['SHP-MAP-ARRIVED']['map_port_code']);
         $this->assertSame('destination', $byCode['SHP-MAP-ARRIVED']['map_port_role']);
+    }
+
+    public function test_simplified_draft_booking_requires_only_ports_and_saves_optional_etd_eta_liner(): void
+    {
+        $origin = Port::where('code', 'JPYOK')->firstOrFail();
+        $dest = Port::where('code', 'IDTPP')->firstOrFail();
+
+        $this->get(route('shipments.create'))
+            ->assertOk()
+            ->assertSee('name="origin_port_id"', false)
+            ->assertSee('name="destination_port_id"', false)
+            ->assertSee('name="etd_origin"', false)
+            ->assertSee('name="eta_destination"', false)
+            ->assertSee('name="carrier"', false)
+            ->assertDontSee('name="vessel_id"', false)
+            ->assertDontSee('name="voyage_number"', false)
+            ->assertDontSee('id="containerSpecsList"', false);
+
+        // 1. Minimal submit: only origin & destination ports
+        $this->post(route('shipments.store'), [
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+        ])->assertRedirect();
+
+        $minimal = Shipment::with('containers')->latest('id')->firstOrFail();
+        $this->assertSame(Shipment::STATUS_DRAFT, $minimal->status);
+        $this->assertSame($origin->id, $minimal->origin_port_id);
+        $this->assertSame($dest->id, $minimal->destination_port_id);
+        $this->assertNull($minimal->etd_origin);
+        $this->assertNull($minimal->eta_destination);
+        $this->assertNull($minimal->carrier);
+        $this->assertTrue($minimal->auto_status_enabled);
+        $this->assertCount(1, $minimal->containers);
+
+        // 2. With optional ETD, ETA, and Liner
+        $etd = now()->addDays(5)->setTime(18, 0);
+        $eta = now()->addDays(14)->setTime(10, 0);
+
+        $this->post(route('shipments.store'), [
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'etd_origin' => $etd->format('Y-m-d\TH:i'),
+            'eta_destination' => $eta->format('Y-m-d\TH:i'),
+            'carrier' => '  Wan Hai Lines  ',
+        ])->assertRedirect();
+
+        $withOptionals = Shipment::latest('id')->firstOrFail();
+        $this->assertSame($etd->format('Y-m-d H:i'), $withOptionals->etd_origin?->format('Y-m-d H:i'));
+        $this->assertSame($eta->format('Y-m-d H:i'), $withOptionals->eta_destination?->format('Y-m-d H:i'));
+        $this->assertSame('Wan Hai Lines', $withOptionals->carrier);
+
+        $this->get(route('shipments.confirm-booking.form', $withOptionals))
+            ->assertOk()
+            ->assertSee('Wan Hai Lines')
+            ->assertSee($eta->format('Y-m-d\TH:i'));
+
+        // 3. Rejects ETA earlier than ETD when both are given
+        $this->post(route('shipments.store'), [
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'etd_origin' => $eta->format('Y-m-d\TH:i'),
+            'eta_destination' => $etd->format('Y-m-d\TH:i'),
+        ])->assertSessionHasErrors('eta_destination');
+
+        // 4. Allows ETA alone without ETD
+        $this->post(route('shipments.store'), [
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'eta_destination' => $eta->format('Y-m-d\TH:i'),
+        ])->assertRedirect();
+
+        $etaOnly = Shipment::latest('id')->firstOrFail();
+        $this->assertNull($etaOnly->etd_origin);
+        $this->assertSame($eta->format('Y-m-d H:i'), $etaOnly->eta_destination?->format('Y-m-d H:i'));
+    }
+
+    public function test_contract_liners_seed_suggestions_order_and_master_crud(): void
+    {
+        $this->assertSame(15, ContractLiner::count());
+        $this->assertSame(7, ContractLiner::where('nomination', ContractLiner::NOMINATION_MAIN)->count());
+        $this->assertSame(8, ContractLiner::where('nomination', ContractLiner::NOMINATION_SUB)->count());
+
+        $response = $this->get(route('shipments.create'))
+            ->assertOk()
+            ->assertSee('Saran Shipment (Contract Liner)')
+            ->assertSee('Main Contract')
+            ->assertSee('Sub Contract')
+            ->assertSee('Non-Contract');
+
+        $suggestions = $response->viewData('shipmentSuggestions');
+        $this->assertNotEmpty($suggestions);
+
+        // Verify strict ordering: all main (0) -> all sub (1) -> all non_contract (2)
+        $ranks = array_column($suggestions, 'tier_rank');
+        $sortedRanks = $ranks;
+        sort($sortedRanks);
+        $this->assertSame($sortedRanks, $ranks);
+        $this->assertContains(0, $ranks);
+        $this->assertContains(1, $ranks);
+        $this->assertContains(2, $ranks);
+
+        // Verify Master Data CRUD for Contract Liner
+        $origin = Port::where('code', 'JPYOK')->firstOrFail();
+        $dest = Port::where('code', 'IDSUB')->firstOrFail();
+        $hub = Port::where('code', 'SGSIN')->firstOrFail();
+
+        $this->post(route('master.contract-liners.store'), [
+            'origin_port_id' => $origin->id,
+            'transship_port_id' => $hub->id,
+            'destination_port_id' => $dest->id,
+            'carrier' => 'Maersk',
+            'service_name' => 'IA1',
+            'nomination' => 'main',
+            'shipper' => 'Test Shipper',
+            'consignee' => 'YEMI',
+        ])->assertRedirect();
+
+        $created = ContractLiner::where('carrier', 'Maersk')->where('service_name', 'IA1')->firstOrFail();
+        $this->assertSame('JPYOK → SGSIN → IDSUB', $created->route_chain);
+
+        $this->get(route('master.vessels-routes'))
+            ->assertOk()
+            ->assertSee('Daftar Contract Liner')
+            ->assertSee('IA1');
+
+        $this->delete(route('master.contract-liners.destroy', $created))->assertRedirect();
+        $this->assertDatabaseMissing('contract_liners', ['id' => $created->id]);
     }
 }

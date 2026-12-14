@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ContractLiner;
 use App\Models\Part;
 use App\Models\Port;
 use App\Models\RouteTemplate;
@@ -94,12 +95,125 @@ class ShipmentController extends Controller
      */
     public function create(): View
     {
-        $vessels = Vessel::where('is_active', true)->orderBy('name')->get();
         $allPorts = Port::where('is_active', true)->orderBy('country')->orderBy('name')->get();
         $originPorts = $allPorts->whereIn('port_type', ['origin', 'hub'])->values();
         $destinationPorts = $allPorts->whereIn('port_type', ['destination', 'hub'])->sortBy('name')->values();
 
-        return view('shipments.create', compact('vessels', 'originPorts', 'destinationPorts', 'allPorts'));
+        $contractLiners = ContractLiner::with(['originPort', 'transshipPort', 'destinationPort'])
+            ->where('is_active', true)
+            ->orderedForSuggestion()
+            ->get();
+
+        $routeTemplates = RouteTemplate::with(['originPort', 'destinationPort', 'legs.fromPort', 'legs.toPort'])
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+
+        $contractKeys = [];
+        $shipmentSuggestions = [];
+
+        foreach ($contractLiners as $cl) {
+            if (! $cl->originPort || ! $cl->destinationPort) {
+                continue;
+            }
+
+            $carrierKey = ContractLiner::normalizeCarrierKey($cl->carrier);
+            $contractKeys["{$cl->origin_port_id}:{$cl->destination_port_id}:{$carrierKey}"] = true;
+
+            $tier = $cl->nomination === ContractLiner::NOMINATION_MAIN ? 'main' : 'sub';
+
+            $shipmentSuggestions[] = [
+                'id' => 'contract-'.$cl->id,
+                'tier' => $tier,
+                'tier_rank' => $tier === 'main' ? 0 : 1,
+                'tier_label' => $tier === 'main' ? 'Main Contract' : 'Sub Contract',
+                'origin_port_id' => $cl->origin_port_id,
+                'origin_code' => $cl->originPort->code,
+                'origin_name' => $cl->originPort->name,
+                'destination_port_id' => $cl->destination_port_id,
+                'destination_code' => $cl->destinationPort->code,
+                'destination_name' => $cl->destinationPort->name,
+                'transship' => $cl->transship_display,
+                'route_chain' => $cl->route_chain,
+                'carrier' => $cl->carrier,
+                'carrier_key' => $carrierKey,
+                'service_name' => $cl->service_name,
+                'shipper' => $cl->shipper,
+                'shipper_country' => $cl->shipper_country,
+                'consignee' => $cl->consignee,
+            ];
+        }
+
+        foreach ($routeTemplates as $rt) {
+            if (! $rt->originPort || ! $rt->destinationPort || ! $rt->carrier) {
+                continue;
+            }
+
+            $carrierKey = ContractLiner::normalizeCarrierKey($rt->carrier);
+            if (isset($contractKeys["{$rt->origin_port_id}:{$rt->destination_port_id}:{$carrierKey}"])) {
+                continue;
+            }
+
+            $transitPort = $rt->legs->count() > 1 ? $rt->legs->first()?->toPort?->code : null;
+
+            $shipmentSuggestions[] = [
+                'id' => 'route-'.$rt->id,
+                'tier' => 'non_contract',
+                'tier_rank' => 2,
+                'tier_label' => 'Non-Contract',
+                'origin_port_id' => $rt->origin_port_id,
+                'origin_code' => $rt->originPort->code,
+                'origin_name' => $rt->originPort->name,
+                'destination_port_id' => $rt->destination_port_id,
+                'destination_code' => $rt->destinationPort->code,
+                'destination_name' => $rt->destinationPort->name,
+                'transship' => $transitPort ?: 'DIRECT',
+                'route_chain' => $rt->route_chain,
+                'carrier' => $rt->carrier,
+                'carrier_key' => $carrierKey,
+                'service_name' => $rt->code,
+                'shipper' => null,
+                'shipper_country' => $rt->originPort->country,
+                'consignee' => null,
+            ];
+        }
+
+        usort($shipmentSuggestions, static function (array $a, array $b): int {
+            return [$a['tier_rank'], $a['origin_code'], $a['destination_code'], $a['carrier']]
+                <=> [$b['tier_rank'], $b['origin_code'], $b['destination_code'], $b['carrier']];
+        });
+
+        // Deduplicated list of known liners (contract names take precedence for cleaner labels)
+        $carriersByKey = [];
+        foreach ($contractLiners->pluck('carrier') as $c) {
+            $key = ContractLiner::normalizeCarrierKey($c);
+            if ($key !== '' && ! isset($carriersByKey[$key])) {
+                $carriersByKey[$key] = trim($c);
+            }
+        }
+        $otherCarriers = Vessel::where('is_active', true)->whereNotNull('carrier')->pluck('carrier')
+            ->merge($routeTemplates->pluck('carrier')->filter());
+        foreach ($otherCarriers as $c) {
+            $key = ContractLiner::normalizeCarrierKey($c);
+            if ($key !== '' && ! isset($carriersByKey[$key])) {
+                $carriersByKey[$key] = trim($c);
+            }
+        }
+        asort($carriersByKey);
+        $carriers = array_values($carriersByKey);
+        $knownLiners = collect($carriersByKey)
+            ->map(static fn (string $label, string $key): array => ['carrier' => $label, 'carrier_key' => $key])
+            ->values()
+            ->all();
+
+        return view('shipments.create', compact(
+            'originPorts',
+            'destinationPorts',
+            'allPorts',
+            'carriers',
+            'shipmentSuggestions',
+            'knownLiners',
+        ));
     }
 
     public function store(Request $request): RedirectResponse
@@ -116,11 +230,14 @@ class ShipmentController extends Controller
             'container_specs' => ['nullable', 'array', 'min:1'],
             'container_specs.*.container_type' => ['required_with:container_specs', 'string', Rule::in($validTypes)],
             'container_specs.*.quantity' => ['required_with:container_specs', 'integer', 'min:1', 'max:50'],
-            'container_type' => ['required_without:container_specs', 'nullable', 'string', Rule::in($validTypes)],
-            'container_count' => ['required_without:container_specs', 'nullable', 'integer', 'min:1', 'max:50'],
+            'container_type' => ['nullable', 'string', Rule::in($validTypes)],
+            'container_count' => ['nullable', 'integer', 'min:1', 'max:50'],
             'origin_port_id' => ['required', 'exists:ports,id'],
             'destination_port_id' => ['required', 'exists:ports,id', 'different:origin_port_id'],
             'etd_origin' => ['nullable', 'date'],
+            'eta_destination' => $request->filled('etd_origin')
+                ? ['nullable', 'date', 'after_or_equal:etd_origin']
+                : ['nullable', 'date'],
             'warehouse_name' => ['nullable', 'string', 'max:150'],
             'auto_status_enabled' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string'],
@@ -145,6 +262,8 @@ class ShipmentController extends Controller
         $destPort = Port::find($validated['destination_port_id']);
 
         $shipment = DB::transaction(function () use ($validated, $request, $vessel, $cleanImo, $cleanMmsi, $originPort, $destPort, $specs, $totalCount, $primaryType): Shipment {
+            $carrier = trim((string) ($validated['carrier'] ?? ''));
+
             $shipment = Shipment::create([
                 'shipment_code' => Shipment::generateCode(),
                 'vessel_id' => $vessel?->id,
@@ -152,13 +271,14 @@ class ShipmentController extends Controller
                 'vessel_imo' => $cleanImo ? 'IMO'.$cleanImo : ($vessel?->imo_number ?? null),
                 'vessel_mmsi' => $cleanMmsi ?: ($vessel?->mmsi ?? null),
                 'voyage_number' => $validated['voyage_number'] ?? null,
-                'carrier' => ($validated['carrier'] ?? null) ?: ($vessel?->carrier ?? null),
+                'carrier' => $carrier !== '' ? $carrier : ($vessel?->carrier ?? null),
                 'container_type' => $primaryType,
                 'container_count' => $totalCount,
                 'origin_port_id' => $validated['origin_port_id'],
                 'destination_port_id' => $validated['destination_port_id'],
                 'route_summary' => "{$originPort->code} → {$destPort->code} (Draft)",
                 'etd_origin' => ! empty($validated['etd_origin']) ? Carbon::parse($validated['etd_origin']) : null,
+                'eta_destination' => ! empty($validated['eta_destination']) ? Carbon::parse($validated['eta_destination']) : null,
                 'warehouse_name' => ($validated['warehouse_name'] ?? null) ?: 'Cikarang Bonded Warehouse (KIIC)',
                 'status' => Shipment::STATUS_DRAFT,
                 'auto_status_enabled' => $request->boolean('auto_status_enabled', true),

@@ -1,336 +1,499 @@
 @extends('layouts.app')
 
 @section('title', 'Buat Draft Booking Shipment')
-@section('breadcrumb', 'Tahap 1 — Draft Booking')
+@section('breadcrumb', 'Tahap 1: Draft Booking')
 
 @section('content')
 <div class="page-header">
     <div>
-        <h1>Tahap 1: Draft Booking Shipment Container &amp; Vessel</h1>
-        <p class="page-subtitle">Buat rencana pengiriman awal sebelum nomor booking, kontainer, dan rute final diterbitkan forwarder/shipping line.</p>
+        <h1>Buat Draft Booking Shipment</h1>
+        <p class="page-subtitle">Klik saran shipment berdasarkan Contract Liner (Main, Sub, lalu Non-Contract) untuk mengisi otomatis, atau pilih port awal dan tujuan secara manual.</p>
     </div>
     <div class="header-actions">
-        <a href="{{ route('shipments.index') }}" class="btn btn-secondary">← Kembali ke Daftar</a>
+        <a href="{{ route('master.vessels-routes') }}#contract-liners" class="btn btn-secondary">Kelola Contract Liner</a>
+        <a href="{{ route('shipments.index') }}" class="btn btn-secondary">Kembali ke Daftar</a>
     </div>
 </div>
 
-<form action="{{ route('shipments.store') }}" method="POST" class="card" id="draftBookingForm">
-    @csrf
-    <div class="card-header">
-        <div>
-            <h2 class="card-title">Informasi Rencana Vessel &amp; Kontainer</h2>
-            <p class="card-subtitle">Nomor booking &amp; kontainer aktual akan diinput pada Tahap 2 (Konfirmasi Booking).</p>
+<div class="draft-booking-layout">
+    <!-- Panel Saran Shipment: Urutan Main -> Sub -> Non-Contract -->
+    <section class="card" aria-labelledby="suggestPanelTitle">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title" id="suggestPanelTitle">Saran Shipment (Contract Liner)</h2>
+                <p class="card-subtitle" id="suggestPanelSub">Urutan: Main Contract paling atas, lalu Sub Contract, lalu Non-Contract. Klik untuk isi form.</p>
+            </div>
+            <button type="button" class="inline-add-link" id="resetSuggestFilterBtn" style="display:none;">Tampilkan Semua</button>
         </div>
-        <span class="badge badge-neutral">Tahap 1 dari 7</span>
-    </div>
 
-    <div class="card-body">
-        <div class="form-grid">
-            <div class="form-field">
-                <label class="form-label" for="vessel_id">Pilih Master Vessel (Opsional)</label>
-                <select name="vessel_id" id="vessel_id" class="form-select">
-                    <option value="">-- Pilih Kapal atau Isi Manual di Bawah --</option>
-                    @foreach($vessels as $v)
-                        <option value="{{ $v->id }}"
-                                data-name="{{ $v->name }}"
-                                data-carrier="{{ $v->carrier }}"
-                                data-imo="{{ $v->imo_number }}"
-                                {{ old('vessel_id') == $v->id ? 'selected' : '' }}>
-                            {{ $v->name }} ({{ $v->carrier }}){{ $v->imo_number ? ' · ' . $v->imo_number : '' }}
-                        </option>
-                    @endforeach
-                </select>
-                <span class="form-hint">Memilih vessel otomatis mengisi nama kapal, shipping line &amp; IMO.</span>
+        <div class="card-body">
+            <div class="suggest-toolbar">
+                <label class="form-label" for="suggestSearchInput" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">Cari saran shipment</label>
+                <input type="search" id="suggestSearchInput" class="form-control" placeholder="Cari port, shipper, liner, atau service (mis. Penang, ONE, OOCL, CIM)...">
+                <div class="suggest-filter-tabs" role="tablist" aria-label="Filter kategori kontrak">
+                    <button type="button" class="suggest-tab active" data-tier="all" role="tab" aria-selected="true">Semua</button>
+                    <button type="button" class="suggest-tab" data-tier="main" role="tab" aria-selected="false">Main Contract</button>
+                    <button type="button" class="suggest-tab" data-tier="sub" role="tab" aria-selected="false">Sub Contract</button>
+                    <button type="button" class="suggest-tab" data-tier="non_contract" role="tab" aria-selected="false">Non-Contract</button>
+                </div>
             </div>
 
-            <div class="form-field">
-                <label class="form-label" for="vessel_name">Nama Vessel / Kapal</label>
-                <input type="text" name="vessel_name" id="vessel_name" class="form-control"
-                       value="{{ old('vessel_name') }}" placeholder="Contoh: WAN HAI 352 atau MV ONE Apus">
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="vessel_imo">IMO Number Kapal (Opsional — untuk Live AIS)</label>
-                <input type="text" name="vessel_imo" id="vessel_imo" class="form-control mono"
-                       value="{{ old('vessel_imo') }}" placeholder="Contoh: 9553995 atau IMO9553995">
-                <span class="form-hint">7 digit IMO untuk lacak posisi aktual via VesselAPI.com / VesselFinder.</span>
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="carrier">Shipping Line / Carrier</label>
-                <input type="text" name="carrier" id="carrier" class="form-control"
-                       value="{{ old('carrier') }}" placeholder="Contoh: Wan Hai Lines, ONE, Maersk Line">
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="voyage_number">Nomor Voyage (Perkiraan)</label>
-                <input type="text" name="voyage_number" id="voyage_number" class="form-control mono"
-                       value="{{ old('voyage_number') }}" placeholder="Contoh: S049 / V.2618S">
-            </div>
-
-            @php
-                $initialContainerSpecs = old('container_specs');
-                if (! is_array($initialContainerSpecs) || count($initialContainerSpecs) === 0) {
-                    $initialContainerSpecs = [[
-                        'container_type' => old('container_type', '40HC'),
-                        'quantity' => (int) old('container_count', 1),
-                    ]];
-                }
-            @endphp
-            <div class="form-field full">
-                <div class="container-builder-box">
-                    <div class="container-builder-head">
-                        <div>
-                            <label class="form-label" style="margin:0;">Komposisi Kontainer (Bisa Banyak &amp; Campur Tipe) <span class="req">*</span></label>
-                            <div class="form-hint">Contoh B/L campuran: baris 1 = <strong>1 × 20GP</strong>, baris 2 = <strong>2 × 40HC</strong>. Slot kontainer akan otomatis disiapkan di Tahap 2.</div>
+            <div class="suggest-list" id="shipmentSuggestionsList" role="list">
+                @foreach($shipmentSuggestions as $item)
+                    @php
+                        $badgeClass = $item['tier'] === 'main'
+                            ? 'badge-success'
+                            : ($item['tier'] === 'sub' ? 'badge-amber' : 'badge-neutral');
+                    @endphp
+                    <button type="button"
+                            class="suggest-card"
+                            role="listitem"
+                            data-id="{{ $item['id'] }}"
+                            data-tier="{{ $item['tier'] }}"
+                            data-origin-id="{{ $item['origin_port_id'] }}"
+                            data-dest-id="{{ $item['destination_port_id'] }}"
+                            data-carrier="{{ $item['carrier'] }}">
+                        <div class="suggest-card-top">
+                            <span class="suggest-route">{{ $item['route_chain'] }}</span>
+                            <span class="badge {{ $badgeClass }}">{{ $item['tier_label'] }}</span>
                         </div>
-                        <div class="container-builder-actions">
-                            <span class="badge badge-ocean mono" id="draftContainerSummaryBadge" style="font-size:12px; padding:5px 10px;">
-                                Total: 1 Kontainer · 1x40HC
-                            </span>
-                            <button type="button" class="btn btn-secondary btn-sm" id="addContainerSpecBtn">+ Tambah Tipe Kontainer</button>
+                        <div class="suggest-meta">
+                            <span class="suggest-carrier">{{ $item['carrier'] }}</span>
+                            @if($item['service_name'])
+                                <span class="mono">Service: {{ $item['service_name'] }}</span>
+                            @endif
+                            <span>{{ $item['origin_name'] }} &rarr; {{ $item['destination_name'] }}</span>
+                            @if($item['shipper'])
+                                <span>Shipper: {{ $item['shipper'] }}</span>
+                            @endif
                         </div>
+                    </button>
+                @endforeach
+            </div>
+        </div>
+    </section>
+
+    <!-- Form Draft Booking -->
+    <form action="{{ route('shipments.store') }}" method="POST" class="card" id="draftBookingForm">
+        @csrf
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Detail Draft Shipment</h2>
+                <p class="card-subtitle">Field wajib hanya Port Awal dan Port Tujuan.</p>
+            </div>
+            <span class="badge badge-neutral">Tahap 1 dari 7</span>
+        </div>
+
+        <div class="card-body">
+            <div class="suggest-selected-banner" id="selectedSuggestionBanner" role="status" aria-live="polite">
+                <span id="selectedSuggestionText"></span>
+                <button type="button" class="inline-add-link" id="clearSelectedSuggestionBtn">Reset</button>
+            </div>
+
+            <div class="form-grid">
+                <div class="form-field">
+                    <div class="label-with-action">
+                        <label class="form-label" for="origin_port_id">Port Awal (POL) <span class="req">*</span></label>
+                        <button type="button" class="inline-add-link" id="openQuickAddPolBtn">+ Tambah POL Baru</button>
                     </div>
-                    <div class="container-spec-list" id="containerSpecsList"></div>
+                    <select name="origin_port_id" id="origin_port_id" class="form-select" required>
+                        <option value="">-- Pilih Port Awal --</option>
+                        @foreach($originPorts as $p)
+                            <option value="{{ $p->id }}" data-code="{{ $p->code }}" data-name="{{ $p->name }}" {{ old('origin_port_id') == $p->id ? 'selected' : '' }}>
+                                {{ $p->code }} - {{ $p->name }} ({{ $p->country }})
+                            </option>
+                        @endforeach
+                    </select>
+                    <span class="form-hint" id="quickAddPolNotice">Belum ada di daftar? Klik <strong>+ Tambah POL Baru</strong>.</span>
+                </div>
+
+                <div class="form-field">
+                    <div class="label-with-action">
+                        <label class="form-label" for="destination_port_id">Port Tujuan (POD) <span class="req">*</span></label>
+                        <button type="button" class="inline-add-link" id="openQuickAddPodBtn">+ Tambah POD Baru</button>
+                    </div>
+                    <select name="destination_port_id" id="destination_port_id" class="form-select" required>
+                        <option value="">-- Pilih Port Tujuan --</option>
+                        @foreach($destinationPorts as $p)
+                            <option value="{{ $p->id }}" data-code="{{ $p->code }}" data-name="{{ $p->name }}" {{ old('destination_port_id') == $p->id ? 'selected' : '' }}>
+                                {{ $p->code }} - {{ $p->name }} ({{ $p->country }})
+                            </option>
+                        @endforeach
+                    </select>
                 </div>
             </div>
 
-            <div class="form-field">
-                <div class="label-with-action">
-                    <label class="form-label" for="origin_port_id">Port of Loading (POL / Port Awal) <span class="req">*</span></label>
-                    <button type="button" class="inline-add-link" id="openQuickAddPolBtn">+ Tambah POL Baru</button>
+            <div style="margin-top:20px; padding-top:18px; border-top:1px solid var(--border-subtle);">
+                <div style="margin-bottom:12px;">
+                    <strong style="font-size:13px; color:var(--ink-primary);">Opsional</strong>
+                    <span class="form-hint" style="margin-left:6px;">Terisi otomatis jika memilih saran, atau boleh dikosongkan.</span>
                 </div>
-                <select name="origin_port_id" id="origin_port_id" class="form-select" required>
-                    <option value="">-- Pilih Port Awal --</option>
-                    @foreach($originPorts as $p)
-                        <option value="{{ $p->id }}" {{ old('origin_port_id') == $p->id ? 'selected' : '' }}>
-                            {{ $p->code }} — {{ $p->name }} ({{ $p->country }})
-                        </option>
-                    @endforeach
-                </select>
-                <span class="form-hint" id="quickAddPolNotice">POL tidak ada di daftar? Klik <strong>+ Tambah POL Baru</strong> untuk memilih titik di peta.</span>
-            </div>
 
-            <div class="form-field">
-                <div class="label-with-action">
-                    <label class="form-label" for="destination_port_id">Port of Discharge (POD / Port Tujuan) <span class="req">*</span></label>
-                    <button type="button" class="inline-add-link" id="openQuickAddPodBtn">+ Tambah POD Baru</button>
+                <div class="form-grid-3">
+                    <div class="form-field">
+                        <label class="form-label" for="etd_origin">ETD (Perkiraan Berangkat)</label>
+                        <input type="datetime-local" name="etd_origin" id="etd_origin" class="form-control mono"
+                               value="{{ old('etd_origin') }}">
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="eta_destination">ETA (Perkiraan Tiba)</label>
+                        <input type="datetime-local" name="eta_destination" id="eta_destination" class="form-control mono"
+                               value="{{ old('eta_destination') }}">
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="carrier">Liner</label>
+                        <input type="text" name="carrier" id="carrier" class="form-control" list="linerOptions"
+                               value="{{ old('carrier') }}" placeholder="Contoh: ONE, Evergreen, OOCL">
+                        <datalist id="linerOptions">
+                            @foreach($carriers as $liner)
+                                <option value="{{ $liner }}"></option>
+                            @endforeach
+                        </datalist>
+                    </div>
                 </div>
-                <select name="destination_port_id" id="destination_port_id" class="form-select" required>
-                    <option value="">-- Pilih Port Tujuan --</option>
-                    @foreach($destinationPorts as $p)
-                        <option value="{{ $p->id }}" {{ old('destination_port_id') == $p->id ? 'selected' : '' }}>
-                            {{ $p->code }} — {{ $p->name }} ({{ $p->country }})
-                        </option>
-                    @endforeach
-                </select>
             </div>
 
-            <div class="form-field">
-                <label class="form-label" for="etd_origin">Perkiraan ETD Port Awal</label>
-                <input type="datetime-local" name="etd_origin" id="etd_origin" class="form-control mono"
-                       value="{{ old('etd_origin', now()->addDays(6)->setTime(18, 0)->format('Y-m-d\TH:i')) }}">
-                <span class="form-hint">Digunakan sebagai acuan kalkulasi rute &amp; ETA otomatis pada Tahap 2.</span>
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="warehouse_name">Tujuan Gudang / Warehouse Penerima</label>
-                <input type="text" name="warehouse_name" id="warehouse_name" class="form-control"
-                       value="{{ old('warehouse_name', 'Cikarang Bonded Warehouse (KIIC)') }}" placeholder="Nama warehouse / TPS">
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="created_by_name">Dibuat Oleh (PIC Exim / PPIC)</label>
-                <input type="text" name="created_by_name" id="created_by_name" class="form-control"
-                       value="{{ old('created_by_name', 'Exim Planner') }}">
-            </div>
-
-            <div class="form-field" style="justify-content:center; padding-top:18px;">
-                <label class="form-check">
-                    <input type="checkbox" name="auto_status_enabled" value="1" {{ old('auto_status_enabled', true) ? 'checked' : '' }}>
-                    <span>Aktifkan Auto-Update Status (ETD/ATD/Transit/ETA) &amp; Auto Delay Alert</span>
-                </label>
-            </div>
-
-            <div class="form-field full">
-                <label class="form-label" for="notes">Catatan Rencana Shipment</label>
-                <textarea name="notes" id="notes" class="form-textarea" placeholder="Contoh: Rencana impor komponen untuk produksi bulan depan, prioritas line assembly...">{{ old('notes') }}</textarea>
+            <div style="display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:22px; padding-top:18px; border-top:1px solid var(--border-subtle); flex-wrap:wrap;">
+                <a href="{{ route('shipments.index') }}" class="btn btn-secondary">Batal</a>
+                <button type="submit" name="next_action" value="stay" class="btn btn-secondary" id="saveDraftBtn">
+                    Simpan sebagai Draft
+                </button>
+                <button type="submit" name="next_action" value="confirm_booking" class="btn btn-primary" id="saveAndConfirmBtn">
+                    Simpan &amp; Lanjut Konfirmasi Booking
+                </button>
             </div>
         </div>
-
-        <div style="display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:22px; padding-top:18px; border-top:1px solid var(--border-subtle); flex-wrap:wrap;">
-            <a href="{{ route('shipments.index') }}" class="btn btn-secondary">Batal</a>
-            <button type="submit" name="next_action" value="stay" class="btn btn-secondary" id="saveDraftBtn">
-                Simpan sebagai Draft
-            </button>
-            <button type="submit" name="next_action" value="confirm_booking" class="btn btn-primary" id="saveAndConfirmBtn">
-                Simpan &amp; Lanjut Konfirmasi Booking →
-            </button>
-        </div>
-    </div>
-</form>
+    </form>
+</div>
 
 @include('partials.port-quick-add-modal', ['existingPorts' => $allPorts])
 @endsection
 
 @push('scripts')
 <script>
-    document.getElementById('vessel_id')?.addEventListener('change', function () {
-        const opt = this.options[this.selectedIndex];
-        if (opt && opt.value) {
-            document.getElementById('vessel_name').value = opt.dataset.name || '';
-            document.getElementById('carrier').value = opt.dataset.carrier || '';
-            const imoEl = document.getElementById('vessel_imo');
-            if (imoEl && opt.dataset.imo) {
-                imoEl.value = opt.dataset.imo;
-            }
-        }
-    });
-
-    function appendPortOption(selectEl, port, shouldSelect) {
-        if (!selectEl) return;
-        const opt = document.createElement('option');
-        opt.value = String(port.id);
-        opt.textContent = `${port.code} — ${port.name} (${port.country})`;
-        selectEl.appendChild(opt);
-        if (shouldSelect) {
-            selectEl.value = String(port.id);
-        }
-    }
-
-    document.getElementById('openQuickAddPolBtn')?.addEventListener('click', () => {
-        window.openQuickAddPortModal?.({
-            defaultType: 'origin',
-            onCreated(port) {
-                const originSel = document.getElementById('origin_port_id');
-                const destSel = document.getElementById('destination_port_id');
-                if (port.port_type === 'origin' || port.port_type === 'hub') {
-                    appendPortOption(originSel, port, true);
-                }
-                if (port.port_type === 'destination' || port.port_type === 'hub') {
-                    appendPortOption(destSel, port, false);
-                }
-                const notice = document.getElementById('quickAddPolNotice');
-                if (notice) {
-                    notice.innerHTML = `<span style="color:#065f46; font-weight:600;">✓ ${port.code} — ${port.name} berhasil ditambahkan ke Master Port &amp; dipilih.</span>`;
-                }
-            },
-        });
-    });
-
-    document.getElementById('openQuickAddPodBtn')?.addEventListener('click', () => {
-        window.openQuickAddPortModal?.({
-            defaultType: 'destination',
-            onCreated(port) {
-                const originSel = document.getElementById('origin_port_id');
-                const destSel = document.getElementById('destination_port_id');
-                if (port.port_type === 'destination' || port.port_type === 'hub') {
-                    appendPortOption(destSel, port, true);
-                }
-                if (port.port_type === 'origin' || port.port_type === 'hub') {
-                    appendPortOption(originSel, port, false);
-                }
-            },
-        });
-    });
-
-    // Multi-Type Container Specs Repeater (Stage 1 Draft Booking)
     (function () {
-        const containerTypes = @json(\App\Models\Shipment::CONTAINER_TYPES);
-        const initialSpecs = @json(array_values($initialContainerSpecs));
-        const listEl = document.getElementById('containerSpecsList');
-        const summaryBadge = document.getElementById('draftContainerSummaryBadge');
-        const addBtn = document.getElementById('addContainerSpecBtn');
-        if (!listEl) return;
+        const baseSuggestions = @json($shipmentSuggestions);
+        const knownLiners = @json($knownLiners);
 
-        let specs = initialSpecs.map(s => ({
-            container_type: s.container_type || '40HC',
-            quantity: Math.max(1, parseInt(s.quantity, 10) || 1),
-        }));
+        const originSel = document.getElementById('origin_port_id');
+        const destSel = document.getElementById('destination_port_id');
+        const carrierInp = document.getElementById('carrier');
+        const listEl = document.getElementById('shipmentSuggestionsList');
+        const searchEl = document.getElementById('suggestSearchInput');
+        const resetFilterBtn = document.getElementById('resetSuggestFilterBtn');
+        const subtitleEl = document.getElementById('suggestPanelSub');
+        const selectedBanner = document.getElementById('selectedSuggestionBanner');
+        const selectedText = document.getElementById('selectedSuggestionText');
+        const clearSelectedBtn = document.getElementById('clearSelectedSuggestionBtn');
+        const tabBtns = Array.from(document.querySelectorAll('.suggest-tab'));
 
-        function typeOptions(selectedCode) {
-            return Object.entries(containerTypes).map(([code, label]) =>
-                `<option value="${code}" ${selectedCode === code ? 'selected' : ''}>${label}</option>`
-            ).join('');
+        let activeTier = 'all';
+        let selectedId = null;
+
+        const tierMeta = {
+            main: { label: 'Main Contract', heading: '1. Main Contract', badge: 'badge-success' },
+            sub: { label: 'Sub Contract', heading: '2. Sub Contract', badge: 'badge-amber' },
+            non_contract: { label: 'Non-Contract', heading: '3. Non-Contract', badge: 'badge-neutral' },
+        };
+
+        function getSelectedPortMeta(selectEl) {
+            if (!selectEl || !selectEl.value) return null;
+            const opt = selectEl.options[selectEl.selectedIndex];
+            return {
+                id: Number(selectEl.value),
+                code: opt?.dataset?.code || '',
+                name: opt?.dataset?.name || opt?.textContent?.trim() || '',
+            };
         }
 
-        function updateSummary() {
-            let total = 0;
-            const grouped = new Map();
-            specs.forEach(s => {
-                const qty = Math.max(1, parseInt(s.quantity, 10) || 1);
-                total += qty;
-                grouped.set(s.container_type, (grouped.get(s.container_type) || 0) + qty);
-            });
-            const parts = Array.from(grouped.entries()).map(([type, qty]) => `${qty}x${type}`);
-            if (summaryBadge) {
-                summaryBadge.textContent = `Total: ${total} Kontainer · ${parts.join(' + ')}`;
-            }
-        }
+        function computeItems() {
+            const origin = getSelectedPortMeta(originSel);
+            const dest = getSelectedPortMeta(destSel);
+            const query = (searchEl?.value || '').trim().toLowerCase();
 
-        function renderSpecs() {
-            listEl.innerHTML = '';
-            specs.forEach((spec, idx) => {
-                const row = document.createElement('div');
-                row.className = 'container-spec-row';
-                row.innerHTML = `
-                    <span class="container-seq-pill">${String(idx + 1).padStart(2, '0')}</span>
-                    <div>
-                        <div class="container-mobile-label">Tipe Kontainer</div>
-                        <select name="container_specs[${idx}][container_type]" class="form-select spec-type-input" required>
-                            ${typeOptions(spec.container_type)}
-                        </select>
-                    </div>
-                    <div>
-                        <div class="container-mobile-label">Jumlah (Unit)</div>
-                        <input type="number" name="container_specs[${idx}][quantity]" class="form-control mono spec-qty-input"
-                               min="1" max="50" value="${spec.quantity}" required placeholder="Qty">
-                    </div>
-                    <div style="text-align:right;">
-                        ${specs.length > 1
-                            ? `<button type="button" class="btn btn-ghost btn-sm remove-spec-btn" data-idx="${idx}" style="color:#b91c1c;">Hapus</button>`
-                            : `<span style="font-size:11.5px; color:var(--ink-muted); padding:0 8px;">Min. 1</span>`}
-                    </div>
-                `;
-                listEl.appendChild(row);
+            let items = baseSuggestions.filter(item => {
+                if (origin && item.origin_port_id !== origin.id) return false;
+                if (dest && item.destination_port_id !== dest.id) return false;
+                return true;
             });
 
-            listEl.querySelectorAll('.spec-type-input').forEach((sel, idx) => {
-                sel.addEventListener('change', () => {
-                    specs[idx].container_type = sel.value;
-                    updateSummary();
-                });
-            });
-
-            listEl.querySelectorAll('.spec-qty-input').forEach((inp, idx) => {
-                inp.addEventListener('input', () => {
-                    specs[idx].quantity = Math.max(1, parseInt(inp.value, 10) || 1);
-                    updateSummary();
-                });
-            });
-
-            listEl.querySelectorAll('.remove-spec-btn').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const idx = Number(btn.dataset.idx);
-                    if (specs.length > 1) {
-                        specs.splice(idx, 1);
-                        renderSpecs();
+            // When both POL and POD are chosen, include remaining known liners as Non-Contract options at the bottom
+            if (origin && dest && origin.id !== dest.id) {
+                const usedCarrierKeys = new Set(items.map(i => i.carrier_key));
+                knownLiners.forEach(liner => {
+                    if (!usedCarrierKeys.has(liner.carrier_key)) {
+                        items.push({
+                            id: `non-contract-${origin.id}-${dest.id}-${liner.carrier_key}`,
+                            tier: 'non_contract',
+                            tier_rank: 2,
+                            tier_label: 'Non-Contract',
+                            origin_port_id: origin.id,
+                            origin_code: origin.code,
+                            origin_name: origin.name,
+                            destination_port_id: dest.id,
+                            destination_code: dest.code,
+                            destination_name: dest.name,
+                            transship: 'DIRECT / TBA',
+                            route_chain: `${origin.code} → ${dest.code}`,
+                            carrier: liner.carrier,
+                            carrier_key: liner.carrier_key,
+                            service_name: null,
+                            shipper: null,
+                            shipper_country: null,
+                            consignee: null,
+                        });
                     }
                 });
+            }
+
+            if (activeTier !== 'all') {
+                items = items.filter(item => item.tier === activeTier);
+            }
+
+            if (query !== '') {
+                items = items.filter(item => {
+                    const haystack = [
+                        item.origin_code,
+                        item.origin_name,
+                        item.destination_code,
+                        item.destination_name,
+                        item.carrier,
+                        item.service_name,
+                        item.shipper,
+                        item.shipper_country,
+                        item.transship,
+                        item.tier_label,
+                    ].filter(Boolean).join(' ').toLowerCase();
+                    return haystack.includes(query);
+                });
+            }
+
+            items.sort((a, b) => {
+                if (a.tier_rank !== b.tier_rank) return a.tier_rank - b.tier_rank;
+                if (a.origin_code !== b.origin_code) return a.origin_code.localeCompare(b.origin_code);
+                if (a.destination_code !== b.destination_code) return a.destination_code.localeCompare(b.destination_code);
+                return a.carrier.localeCompare(b.carrier);
             });
 
-            updateSummary();
+            return { items, origin, dest, query };
         }
 
-        addBtn?.addEventListener('click', () => {
-            const usedTypes = new Set(specs.map(s => s.container_type));
-            const preferredOrder = ['20GP', '40HC', '40GP', '20RF', '40RF', '45HC', 'LCL'];
-            const nextType = preferredOrder.find(t => !usedTypes.has(t)) || '40HC';
-            specs.push({ container_type: nextType, quantity: 1 });
-            renderSpecs();
+        function applySuggestion(item) {
+            selectedId = item.id;
+            if (originSel) originSel.value = String(item.origin_port_id);
+            if (destSel) destSel.value = String(item.destination_port_id);
+            if (carrierInp) carrierInp.value = item.carrier || '';
+
+            if (selectedBanner && selectedText) {
+                const details = [
+                    item.route_chain,
+                    item.carrier,
+                    item.tier_label,
+                    item.service_name ? `Service ${item.service_name}` : null,
+                    item.shipper ? `Shipper ${item.shipper}` : null,
+                ].filter(Boolean).join(' · ');
+                selectedText.textContent = `Dipilih: ${details}`;
+                selectedBanner.classList.add('visible');
+            }
+
+            renderSuggestions();
+        }
+
+        function renderSuggestions() {
+            if (!listEl) return;
+            const { items, origin, dest, query } = computeItems();
+
+            const hasFilter = Boolean(origin || dest || query !== '' || activeTier !== 'all');
+            if (resetFilterBtn) {
+                resetFilterBtn.style.display = hasFilter ? 'inline-flex' : 'none';
+            }
+
+            if (subtitleEl) {
+                if (origin && dest) {
+                    subtitleEl.textContent = `Menampilkan saran rute ${origin.code} → ${dest.code} (urutan: Main, Sub, Non-Contract).`;
+                } else if (origin) {
+                    subtitleEl.textContent = `Menampilkan saran dari ${origin.code} (urutan: Main, Sub, Non-Contract).`;
+                } else if (dest) {
+                    subtitleEl.textContent = `Menampilkan saran ke ${dest.code} (urutan: Main, Sub, Non-Contract).`;
+                } else {
+                    subtitleEl.textContent = 'Urutan: Main Contract paling atas, lalu Sub Contract, lalu Non-Contract. Klik untuk isi form.';
+                }
+            }
+
+            listEl.innerHTML = '';
+
+            if (items.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'form-hint';
+                empty.style.padding = '16px 8px';
+                empty.style.textAlign = 'center';
+                empty.textContent = 'Tidak ada saran shipment yang cocok. Anda tetap dapat mengisi form secara manual.';
+                listEl.appendChild(empty);
+                return;
+            }
+
+            let lastTier = null;
+            items.forEach(item => {
+                if (item.tier !== lastTier) {
+                    const heading = document.createElement('div');
+                    heading.className = 'suggest-group-label';
+                    heading.textContent = tierMeta[item.tier]?.heading || item.tier_label;
+                    listEl.appendChild(heading);
+                    lastTier = item.tier;
+                }
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'suggest-card' + (selectedId === item.id ? ' selected' : '');
+                btn.setAttribute('role', 'listitem');
+                btn.dataset.id = item.id;
+                btn.dataset.tier = item.tier;
+
+                const top = document.createElement('div');
+                top.className = 'suggest-card-top';
+
+                const routeSpan = document.createElement('span');
+                routeSpan.className = 'suggest-route';
+                routeSpan.textContent = item.route_chain;
+
+                const badge = document.createElement('span');
+                badge.className = `badge ${tierMeta[item.tier]?.badge || 'badge-neutral'}`;
+                badge.textContent = item.tier_label;
+
+                top.appendChild(routeSpan);
+                top.appendChild(badge);
+
+                const meta = document.createElement('div');
+                meta.className = 'suggest-meta';
+
+                const carrierSpan = document.createElement('span');
+                carrierSpan.className = 'suggest-carrier';
+                carrierSpan.textContent = item.carrier;
+                meta.appendChild(carrierSpan);
+
+                if (item.service_name) {
+                    const svc = document.createElement('span');
+                    svc.className = 'mono';
+                    svc.textContent = `Service: ${item.service_name}`;
+                    meta.appendChild(svc);
+                }
+
+                const portNames = document.createElement('span');
+                portNames.textContent = `${item.origin_name} → ${item.destination_name}`;
+                meta.appendChild(portNames);
+
+                if (item.shipper) {
+                    const shipper = document.createElement('span');
+                    shipper.textContent = `Shipper: ${item.shipper}`;
+                    meta.appendChild(shipper);
+                }
+
+                btn.appendChild(top);
+                btn.appendChild(meta);
+                btn.addEventListener('click', () => applySuggestion(item));
+                listEl.appendChild(btn);
+            });
+        }
+
+        tabBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                activeTier = btn.dataset.tier || 'all';
+                tabBtns.forEach(t => {
+                    const isActive = t === btn;
+                    t.classList.toggle('active', isActive);
+                    t.setAttribute('aria-selected', isActive ? 'true' : 'false');
+                });
+                renderSuggestions();
+            });
         });
 
-        renderSpecs();
+        searchEl?.addEventListener('input', renderSuggestions);
+        originSel?.addEventListener('change', () => {
+            selectedId = null;
+            selectedBanner?.classList.remove('visible');
+            renderSuggestions();
+        });
+        destSel?.addEventListener('change', () => {
+            selectedId = null;
+            selectedBanner?.classList.remove('visible');
+            renderSuggestions();
+        });
+
+        resetFilterBtn?.addEventListener('click', () => {
+            selectedId = null;
+            activeTier = 'all';
+            if (searchEl) searchEl.value = '';
+            if (originSel) originSel.value = '';
+            if (destSel) destSel.value = '';
+            if (carrierInp) carrierInp.value = '';
+            selectedBanner?.classList.remove('visible');
+            tabBtns.forEach(t => {
+                const isAll = t.dataset.tier === 'all';
+                t.classList.toggle('active', isAll);
+                t.setAttribute('aria-selected', isAll ? 'true' : 'false');
+            });
+            renderSuggestions();
+        });
+
+        clearSelectedBtn?.addEventListener('click', () => {
+            selectedId = null;
+            if (carrierInp) carrierInp.value = '';
+            selectedBanner?.classList.remove('visible');
+            renderSuggestions();
+        });
+
+        function appendPortOption(selectEl, port, shouldSelect) {
+            if (!selectEl) return;
+            const opt = document.createElement('option');
+            opt.value = String(port.id);
+            opt.dataset.code = port.code;
+            opt.dataset.name = port.name;
+            opt.textContent = `${port.code} - ${port.name} (${port.country})`;
+            selectEl.appendChild(opt);
+            if (shouldSelect) {
+                selectEl.value = String(port.id);
+            }
+        }
+
+        document.getElementById('openQuickAddPolBtn')?.addEventListener('click', () => {
+            window.openQuickAddPortModal?.({
+                defaultType: 'origin',
+                onCreated(port) {
+                    if (port.port_type === 'origin' || port.port_type === 'hub') {
+                        appendPortOption(originSel, port, true);
+                    }
+                    if (port.port_type === 'destination' || port.port_type === 'hub') {
+                        appendPortOption(destSel, port, false);
+                    }
+                    const notice = document.getElementById('quickAddPolNotice');
+                    if (notice) {
+                        notice.textContent = `${port.code} - ${port.name} ditambahkan ke Master Port dan dipilih.`;
+                        notice.style.color = '#065f46';
+                        notice.style.fontWeight = '600';
+                    }
+                    renderSuggestions();
+                },
+            });
+        });
+
+        document.getElementById('openQuickAddPodBtn')?.addEventListener('click', () => {
+            window.openQuickAddPortModal?.({
+                defaultType: 'destination',
+                onCreated(port) {
+                    if (port.port_type === 'destination' || port.port_type === 'hub') {
+                        appendPortOption(destSel, port, true);
+                    }
+                    if (port.port_type === 'origin' || port.port_type === 'hub') {
+                        appendPortOption(originSel, port, false);
+                    }
+                    renderSuggestions();
+                },
+            });
+        });
+
+        renderSuggestions();
     })();
 </script>
 @endpush

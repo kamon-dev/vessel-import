@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ContractLiner;
 use App\Models\Part;
 use App\Models\Port;
 use App\Models\RouteTemplate;
@@ -61,8 +62,12 @@ class MasterDataController extends Controller
         $routes = RouteTemplate::with(['originPort', 'destinationPort', 'legs.fromPort', 'legs.toPort'])
             ->orderBy('name')
             ->get();
+        $contractLiners = ContractLiner::with(['originPort', 'transshipPort', 'destinationPort'])
+            ->where('is_active', true)
+            ->orderedForSuggestion()
+            ->get();
 
-        return view('master.vessels-routes', compact('vessels', 'ports', 'routes'));
+        return view('master.vessels-routes', compact('vessels', 'ports', 'routes', 'contractLiners'));
     }
 
     public function storePort(Request $request): RedirectResponse|JsonResponse
@@ -226,5 +231,52 @@ class MasterDataController extends Controller
         });
 
         return back()->with('success', "Template rute {$validated['name']} berhasil ditambahkan untuk fitur Auto-Route.");
+    }
+
+    public function storeContractLiner(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'origin_port_id' => ['required', 'exists:ports,id'],
+            'transship_port_id' => ['nullable', 'exists:ports,id'],
+            'destination_port_id' => ['required', 'exists:ports,id', 'different:origin_port_id'],
+            'carrier' => ['required', 'string', 'max:120'],
+            'service_name' => ['nullable', 'string', 'max:80'],
+            'nomination' => ['required', 'string', 'in:main,sub'],
+            'shipper' => ['nullable', 'string', 'max:120'],
+            'shipper_country' => ['nullable', 'string', 'max:80'],
+            'consignee' => ['nullable', 'string', 'max:100'],
+            'place_of_delivery' => ['nullable', 'string', 'max:120'],
+            'destination_country' => ['nullable', 'string', 'max:80'],
+        ]);
+
+        $origin = Port::find($validated['origin_port_id']);
+        $transship = ! empty($validated['transship_port_id']) ? Port::find($validated['transship_port_id']) : null;
+        $dest = Port::find($validated['destination_port_id']);
+
+        ContractLiner::create([
+            'origin_port_id' => $validated['origin_port_id'],
+            'transship_port_id' => $transship?->id,
+            'transship_label' => $transship ? $transship->code : 'DIRECT',
+            'destination_port_id' => $validated['destination_port_id'],
+            'carrier' => trim($validated['carrier']),
+            'service_name' => trim((string) ($validated['service_name'] ?? '')) ?: null,
+            'nomination' => $validated['nomination'],
+            'shipper' => trim((string) ($validated['shipper'] ?? '')) ?: null,
+            'shipper_country' => trim((string) ($validated['shipper_country'] ?? '')) ?: $origin?->country,
+            'consignee' => trim((string) ($validated['consignee'] ?? '')) ?: 'YEMI',
+            'place_of_delivery' => trim((string) ($validated['place_of_delivery'] ?? '')) ?: $dest?->name,
+            'destination_country' => trim((string) ($validated['destination_country'] ?? '')) ?: $dest?->country,
+            'is_active' => true,
+        ]);
+
+        return back()->with('success', "Contract Liner {$validated['carrier']} ({$origin?->code} → {$dest?->code}) berhasil ditambahkan.");
+    }
+
+    public function destroyContractLiner(ContractLiner $contractLiner): RedirectResponse
+    {
+        $label = $contractLiner->carrier.' ('.$contractLiner->route_chain.')';
+        $contractLiner->delete();
+
+        return back()->with('success', "Contract Liner {$label} berhasil dihapus.");
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\ContractLiner;
 use App\Models\Part;
 use App\Models\Port;
 use App\Models\RouteTemplate;
@@ -17,12 +18,16 @@ class DatabaseSeeder extends Seeder
         $portsData = [
             ['code' => 'JPYOK', 'name' => 'Yokohama Port', 'country' => 'Japan', 'port_type' => 'origin', 'latitude' => 35.4437, 'longitude' => 139.6380, 'timezone' => 'Asia/Tokyo'],
             ['code' => 'JPNGO', 'name' => 'Nagoya Port', 'country' => 'Japan', 'port_type' => 'origin', 'latitude' => 35.0833, 'longitude' => 136.8833, 'timezone' => 'Asia/Tokyo'],
+            ['code' => 'JPSMZ', 'name' => 'Shimizu Port', 'country' => 'Japan', 'port_type' => 'origin', 'latitude' => 35.0167, 'longitude' => 138.4980, 'timezone' => 'Asia/Tokyo'],
             ['code' => 'KRPUS', 'name' => 'Busan New Port', 'country' => 'South Korea', 'port_type' => 'origin', 'latitude' => 35.0794, 'longitude' => 128.8315, 'timezone' => 'Asia/Seoul'],
             ['code' => 'CNSHA', 'name' => 'Shanghai Yangshan', 'country' => 'China', 'port_type' => 'origin', 'latitude' => 30.6265, 'longitude' => 122.0650, 'timezone' => 'Asia/Shanghai'],
             ['code' => 'CNNGB', 'name' => 'Ningbo Zhoushan', 'country' => 'China', 'port_type' => 'origin', 'latitude' => 29.8683, 'longitude' => 121.8440, 'timezone' => 'Asia/Shanghai'],
             ['code' => 'CNSZX', 'name' => 'Shenzhen Yantian', 'country' => 'China', 'port_type' => 'origin', 'latitude' => 22.5700, 'longitude' => 114.2700, 'timezone' => 'Asia/Shanghai'],
+            ['code' => 'CNSHK', 'name' => 'Shekou Port (Shenzhen)', 'country' => 'China', 'port_type' => 'origin', 'latitude' => 22.4783, 'longitude' => 113.9044, 'timezone' => 'Asia/Shanghai'],
+            ['code' => 'HKHKG', 'name' => 'Hong Kong Port', 'country' => 'Hong Kong', 'port_type' => 'origin', 'latitude' => 22.3193, 'longitude' => 114.1694, 'timezone' => 'Asia/Hong_Kong'],
             ['code' => 'TWKHH', 'name' => 'Kaohsiung Port', 'country' => 'Taiwan', 'port_type' => 'origin', 'latitude' => 22.6163, 'longitude' => 120.2830, 'timezone' => 'Asia/Taipei'],
             ['code' => 'THLCH', 'name' => 'Laem Chabang', 'country' => 'Thailand', 'port_type' => 'origin', 'latitude' => 13.0827, 'longitude' => 100.8830, 'timezone' => 'Asia/Bangkok'],
+            ['code' => 'MYPEN', 'name' => 'Penang Port', 'country' => 'Malaysia', 'port_type' => 'origin', 'latitude' => 5.4141, 'longitude' => 100.3458, 'timezone' => 'Asia/Kuala_Lumpur'],
             ['code' => 'SGSIN', 'name' => 'Singapore PSA Hub', 'country' => 'Singapore', 'port_type' => 'hub', 'latitude' => 1.2644, 'longitude' => 103.8220, 'timezone' => 'Asia/Singapore'],
             ['code' => 'MYPKG', 'name' => 'Port Klang Westports', 'country' => 'Malaysia', 'port_type' => 'hub', 'latitude' => 2.9510, 'longitude' => 101.3090, 'timezone' => 'Asia/Kuala_Lumpur'],
             ['code' => 'IDTPP', 'name' => 'Tanjung Priok (Jakarta)', 'country' => 'Indonesia', 'port_type' => 'destination', 'latitude' => -6.1025, 'longitude' => 106.8806, 'timezone' => 'Asia/Jakarta'],
@@ -188,6 +193,47 @@ class DatabaseSeeder extends Seeder
 
         foreach ($partsData as $pt) {
             Part::updateOrCreate(['part_number' => $pt['part_number']], $pt);
+        }
+
+        // 5. MASTER CONTRACT LINERS (Main & Sub Nomination per POL -> POD)
+        $contractLinersData = [
+            ['shipper_country' => 'CHINA', 'shipper' => 'Sankyu HK', 'origin' => 'HKHKG', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'Evergreen', 'service_name' => 'JPI', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'CHINA', 'shipper' => 'Sankyu HK', 'origin' => 'HKHKG', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'ONE', 'service_name' => 'CIM', 'nomination' => ContractLiner::NOMINATION_MAIN],
+            ['shipper_country' => 'CHINA', 'shipper' => 'WBLZ', 'origin' => 'CNSHA', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'ONE', 'service_name' => 'CID', 'nomination' => ContractLiner::NOMINATION_MAIN],
+            ['shipper_country' => 'CHINA', 'shipper' => 'WBLZ', 'origin' => 'CNSHA', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'OOCL', 'service_name' => 'CIS2', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'CHINA', 'shipper' => 'SILC', 'origin' => 'CNSHK', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'Evergreen', 'service_name' => 'CIT', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'CHINA', 'shipper' => 'SILC', 'origin' => 'CNSHK', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'ONE', 'service_name' => 'CIM', 'nomination' => ContractLiner::NOMINATION_MAIN],
+            ['shipper_country' => 'JAPAN', 'shipper' => "YAMAHA'S VENDORS", 'origin' => 'JPSMZ', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'Evergreen', 'service_name' => 'JPI', 'nomination' => ContractLiner::NOMINATION_MAIN],
+            ['shipper_country' => 'JAPAN', 'shipper' => "YAMAHA'S VENDORS", 'origin' => 'JPSMZ', 'consignee' => 'YEMI', 'transship' => 'SGSIN', 'transship_label' => 'SINGAPORE', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'ONE', 'service_name' => 'JID + SSX', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'MALAYSIA', 'shipper' => 'TASCO', 'origin' => 'MYPEN', 'consignee' => 'YEMI', 'transship' => 'SGSIN', 'transship_label' => 'SINGAPORE', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'ONE', 'service_name' => 'PF1 + SSX', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'MALAYSIA', 'shipper' => 'TASCO', 'origin' => 'MYPEN', 'consignee' => 'YEMI', 'transship' => 'SGSIN', 'transship_label' => 'SINGAPORE', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'OOCL', 'service_name' => 'PEN; SBY1', 'nomination' => ContractLiner::NOMINATION_MAIN],
+            ['shipper_country' => 'MALAYSIA', 'shipper' => 'TASCO', 'origin' => 'MYPEN', 'consignee' => 'YEMI', 'transship' => 'MYPKG', 'transship_label' => 'MYPKG', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'Wan Hai', 'service_name' => 'MBS+SI8', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'MALAYSIA', 'shipper' => 'TASCO', 'origin' => 'MYPKG', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'OOCL', 'service_name' => 'ITS', 'nomination' => ContractLiner::NOMINATION_MAIN],
+            ['shipper_country' => 'MALAYSIA', 'shipper' => 'TASCO', 'origin' => 'MYPKG', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'Wan Hai', 'service_name' => 'SI8', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'SINGAPORE', 'shipper' => 'Yusen Singapore', 'origin' => 'SGSIN', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'OOCL', 'service_name' => 'IVS', 'nomination' => ContractLiner::NOMINATION_SUB],
+            ['shipper_country' => 'SINGAPORE', 'shipper' => 'Yusen Singapore', 'origin' => 'SGSIN', 'consignee' => 'YEMI', 'transship' => null, 'transship_label' => 'DIRECT', 'destination' => 'IDSUB', 'place_of_delivery' => 'SURABAYA', 'destination_country' => 'INDONESIA', 'carrier' => 'Wan Hai', 'service_name' => 'SI8', 'nomination' => ContractLiner::NOMINATION_MAIN],
+        ];
+
+        foreach ($contractLinersData as $cl) {
+            ContractLiner::updateOrCreate(
+                [
+                    'origin_port_id' => $ports[$cl['origin']]->id,
+                    'destination_port_id' => $ports[$cl['destination']]->id,
+                    'carrier' => $cl['carrier'],
+                    'service_name' => $cl['service_name'],
+                ],
+                [
+                    'shipper_country' => $cl['shipper_country'],
+                    'shipper' => $cl['shipper'],
+                    'consignee' => $cl['consignee'],
+                    'transship_port_id' => $cl['transship'] ? $ports[$cl['transship']]->id : null,
+                    'transship_label' => $cl['transship_label'],
+                    'place_of_delivery' => $cl['place_of_delivery'],
+                    'destination_country' => $cl['destination_country'],
+                    'nomination' => $cl['nomination'],
+                    'is_active' => true,
+                ]
+            );
         }
 
         // Data operasional shipment (shipments, legs, containers, parts, logs, alerts)

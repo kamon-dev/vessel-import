@@ -60,6 +60,8 @@ Route::prefix('master')->name('master.')->group(function () {
     Route::post('/ports', [MasterDataController::class, 'storePort'])->name('ports.store');
     Route::post('/vessels', [MasterDataController::class, 'storeVessel'])->name('vessels.store');
     Route::post('/routes', [MasterDataController::class, 'storeRouteTemplate'])->name('routes.store');
+    Route::post('/contract-liners', [MasterDataController::class, 'storeContractLiner'])->name('contract-liners.store');
+    Route::delete('/contract-liners/{contractLiner}', [MasterDataController::class, 'destroyContractLiner'])->name('contract-liners.destroy');
 });
 
 // Internal JSON APIs (Auto-Route Suggestion & Monitoring Real-Time Feed)
