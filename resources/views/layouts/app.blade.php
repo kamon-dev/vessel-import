@@ -72,10 +72,14 @@
             </a>
         </nav>
 
-        <div class="sidebar-footer">
+        <div class="sidebar-footer" style="display:flex; flex-direction:column; gap:6px;">
             <a href="{{ route('monitoring.display') }}" class="sidebar-tv-link" id="nav-monitoring-tv">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
                 <span>Display Monitoring Vessel</span>
+            </a>
+            <a href="{{ route('monitoring.display2') }}" class="sidebar-tv-link" id="nav-monitoring-tv2">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+                <span>Monitoring 2 (Full Map)</span>
             </a>
         </div>
     </aside>
@@ -106,6 +110,11 @@
                 <a href="{{ route('monitoring.display') }}" class="btn btn-secondary btn-sm" id="topbar-tv-btn">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
                     <span>Monitoring TV</span>
+                </a>
+
+                <a href="{{ route('monitoring.display2') }}" class="btn btn-secondary btn-sm" id="topbar-tv2-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+                    <span>Monitoring 2</span>
                 </a>
 
                 <div class="notif-wrapper">

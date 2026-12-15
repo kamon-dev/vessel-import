@@ -50,6 +50,7 @@ Route::prefix('alerts')->name('alerts.')->group(function () {
 
 // Step 7: Dedicated Vessel Monitoring Display (TV / Control Room Mode)
 Route::get('/monitoring', [MonitoringController::class, 'index'])->name('monitoring.display');
+Route::get('/monitoring2', [MonitoringController::class, 'display2'])->name('monitoring.display2');
 Route::post('/monitoring/sync-ais', [MonitoringController::class, 'syncAisAll'])->name('monitoring.sync-ais');
 
 // Master Data (Parts, Vessels, Ports, Auto-Route Templates)

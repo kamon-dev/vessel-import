@@ -893,4 +893,53 @@ class VesselImportWorkflowTest extends TestCase
         $this->delete(route('master.contract-liners.destroy', $created))->assertRedirect();
         $this->assertDatabaseMissing('contract_liners', ['id' => $created->id]);
     }
+
+    public function test_monitoring2_renders_fullscreen_map_overlay_and_eta_date_format(): void
+    {
+        $origin = Port::where('code', 'HKHKG')->firstOrFail();
+        $dest = Port::where('code', 'IDSUB')->firstOrFail();
+
+        Shipment::create([
+            'shipment_code' => 'SHP-MON2-0001',
+            'vessel_name' => 'WAN HAI 352',
+            'voyage_number' => 'S049',
+            'carrier' => 'Wan Hai',
+            'origin_port_id' => $origin->id,
+            'destination_port_id' => $dest->id,
+            'route_summary' => 'HKHKG → IDSUB',
+            'etd_origin' => '2026-12-07 16:09:00',
+            'eta_destination' => '2026-12-12 18:00:00',
+            'status' => Shipment::STATUS_IN_TRANSIT,
+        ]);
+
+        // Legacy monitoring still works unchanged
+        $this->get(route('monitoring.display'))
+            ->assertOk()
+            ->assertSee('Inspeksi Vessel Terpilih')
+            ->assertSee('Live Vessel Import Schedule Board');
+
+        // New Monitoring 2 renders full-screen map, top-right overlay, alert footer, and omits right inspector panel
+        $this->get(route('monitoring.display2'))
+            ->assertOk()
+            ->assertSee('VESSTRACK MONITORING 2')
+            ->assertSee('id="maritimeMap"', false)
+            ->assertSee('id="mapOverlayCard"', false)
+            ->assertSee('class="tv-ticker"', false)
+            ->assertDontSee('Inspeksi Vessel Terpilih')
+            ->assertDontSee('Live Vessel Import Schedule Board');
+
+        // Navigation includes link to Monitoring 2
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee(route('monitoring.display2'), false);
+
+        // Feed includes DD-MMM-YYYY ETA Port Tujuan
+        $this->getJson(route('api.monitoring.feed'))
+            ->assertOk()
+            ->assertJsonFragment([
+                'shipment_code' => 'SHP-MON2-0001',
+                'eta_date_formatted' => '12-Dec-2026',
+                'eta_date_prefix' => 'ETA',
+            ]);
+    }
 }

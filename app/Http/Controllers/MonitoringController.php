@@ -36,6 +36,22 @@ class MonitoringController extends Controller
     }
 
     /**
+     * Step 7b: Full-screen Map Vessel Monitoring Display (Monitoring 2).
+     */
+    public function display2(Request $request): View
+    {
+        $payload = $this->buildMonitoringPayload($request);
+        $ports = Port::where('is_active', true)->orderBy('name')->get();
+
+        return view('monitoring.display2', [
+            'payload' => $payload,
+            'ports' => $ports,
+            'selectedPort' => $request->string('destination')->toString(),
+            'selectedFilter' => $request->string('filter')->toString(),
+        ]);
+    }
+
+    /**
      * Live JSON feed consumed by Monitoring TV Display auto-refresh every 30s.
      */
     public function feed(Request $request): JsonResponse
@@ -258,6 +274,8 @@ class MonitoringController extends Controller
                 'eta_formatted' => $s->eta_destination?->format('d M H:i') ?? 'TBA',
                 'revised_eta_formatted' => $s->revised_eta_destination?->format('d M H:i'),
                 'ata_formatted' => $s->ata_destination?->format('d M H:i'),
+                'eta_date_formatted' => $s->effectiveEta()?->format('d-M-Y') ?? 'TBA',
+                'eta_date_prefix' => $s->ata_destination ? 'ATA' : ($s->revised_eta_destination ? 'REV ETA' : 'ETA'),
                 'free_storage_end' => $s->free_storage_end?->format('d M Y'),
                 'free_storage_badge' => $freeBadge,
                 'parts_count' => $s->parts->count(),

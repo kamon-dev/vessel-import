@@ -795,3 +795,318 @@ html, body {
   .tv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tv-main { padding: 14px 14px 70px; }
 }
+
+/* ==========================================================================
+   Monitoring 2 — Full-Screen Map Mode (.tv2-*)
+   ========================================================================== */
+body.tv2-mode {
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.tv2-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #0a1828;
+  border-bottom: 1px solid var(--tv-border);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.tv2-header .tv-brand {
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.tv2-header .tv-brand-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.tv2-header .tv-brand h1 {
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv2-header .tv-brand p {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv2-header .tv-controls {
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.tv2-header .tv-select,
+.tv2-header .tv-btn {
+  padding: 5px 9px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.tv2-header .tv-select {
+  max-width: 138px;
+}
+
+.tv2-header .tv-clock {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.tv2-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 46px;
+  position: relative;
+}
+
+.tv2-map-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 16px;
+  background: var(--tv-surface);
+  border-bottom: 1px solid var(--tv-border);
+  flex-shrink: 0;
+}
+
+.tv2-map-bar .tv-panel-title {
+  font-size: 12.5px;
+}
+
+.tv2-map-bar .tv-legend {
+  gap: 12px;
+  font-size: 11px;
+}
+
+.tv2-map-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #212227;
+}
+
+.tv2-map-stage .map-leaflet {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.tv2-toast-float {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 600;
+  max-width: min(560px, calc(100% - 24px));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+/* Compact Top-Right Floating Map Overlay */
+.tv2-overlay {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 500;
+  width: 278px;
+  max-width: calc(100% - 24px);
+  background: rgba(9, 20, 34, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.tv2-overlay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--tv-border);
+  background: rgba(13, 29, 47, 0.85);
+}
+
+.tv2-overlay-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #e2e8f0;
+}
+
+.tv2-overlay-body {
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tv2-overlay.collapsed .tv2-overlay-body {
+  display: none;
+}
+
+.tv2-mini-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.tv2-mini-kpi {
+  background: rgba(18, 38, 60, 0.78);
+  border: 1px solid var(--tv-border);
+  border-radius: 7px;
+  padding: 5px 6px;
+  text-align: center;
+}
+
+.tv2-mini-kpi-label {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--tv-ink-sub);
+}
+
+.tv2-mini-kpi-val {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin-top: 1px;
+}
+
+.tv2-mini-kpi-val.cyan { color: var(--tv-cyan); }
+.tv2-mini-kpi-val.emerald { color: var(--tv-emerald); }
+.tv2-mini-kpi-val.red { color: var(--tv-red); }
+.tv2-mini-kpi-val.amber { color: var(--tv-amber); }
+
+.tv2-vessel-card {
+  border-top: 1px solid var(--tv-border);
+  padding-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tv2-vessel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tv2-vessel-code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--tv-cyan);
+}
+
+.tv2-vessel-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv2-vessel-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--tv-ink-sub);
+}
+
+.tv2-vessel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tv2-vessel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.tv2-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 2-line Vessel Marker Tag with ETA Port Tujuan (DD-MMM-YYYY) */
+.vessel-tag.tv2-tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 7px;
+  line-height: 1.25;
+}
+
+.vessel-tag.tv2-tag.muted {
+  opacity: 0.86;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.vessel-tag-eta {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.01em;
+}
+
+.vessel-tag-eta.delayed {
+  color: #fca5a5;
+}
+
+.vessel-tag-eta.arrived {
+  color: #6ee7b7;
+}
+
+@media (max-width: 1120px) {
+  body.tv2-mode {
+    height: auto;
+    min-height: 100vh;
+    overflow: auto;
+  }
+  .tv2-header {
+    flex-wrap: wrap;
+  }
+  .tv2-header .tv-controls {
+    flex-wrap: wrap;
+  }
+  .tv2-map-stage {
+    min-height: calc(100vh - 150px);
+  }
+}
+
